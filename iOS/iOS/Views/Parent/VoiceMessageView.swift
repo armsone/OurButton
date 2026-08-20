@@ -1,0 +1,159 @@
+import SwiftUI
+import UIKit
+
+/// "목소리 전달": 버튼을 누르고 있는 동안만 녹음하고(최대 15초), 손을 떼면 자동으로 전송한다.
+/// 실시간 통화(VoIP)가 아니라 녹음 후 전송 방식임을 UI에 그대로 드러낸다.
+struct VoiceMessageView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var recorder = VoiceRecorder()
+    @GestureState private var isPressing = false
+    @State private var sentPulse = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                CalmBackground()
+                VStack(spacing: 28) {
+                    Text("버튼을 누르고 있는 동안 녹음되고,\n손을 떼면 바로 전송돼요.")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 24)
+
+                    recordingControl
+
+                    statusText
+
+                    if sentPulse {
+                        Label("전송했어요", systemImage: "checkmark.circle.fill")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.green)
+                    }
+                    Spacer()
+                }
+                .padding(24)
+                .frame(maxWidth: 560)
+            }
+            .navigationTitle("목소리 전달")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") {
+                        recorder.reset()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .onChange(of: recorder.state) { _, newState in
+            guard case .recorded = newState, let data = recorder.recordedData else { return }
+            model.sendVoiceMessage(data, to: model.selectedRecipient)
+            recorder.reset()
+            sentPulse = true
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                sentPulse = false
+            }
+        }
+        .task {
+            await recorder.preparePermission()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await recorder.preparePermission() }
+        }
+    }
+
+    private var recordingControl: some View {
+        recordCircle
+            .accessibilityLabel("목소리 전달 버튼")
+            .accessibilityHint("누르고 있는 동안 최대 15초 녹음하고, 손을 떼면 자동으로 전송돼요")
+            .accessibilityAddTraits(.isButton)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($isPressing) { _, pressing, _ in
+                        pressing = true
+                    }
+            )
+            .onChange(of: isPressing) { _, pressing in
+                if pressing {
+                    sentPulse = false
+                    recorder.beginPressHold()
+                } else {
+                    recorder.endPressHold()
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var recordCircle: some View {
+        circle(symbol: recordSymbol, color: recordColor, pulsing: isRecordPulsing)
+    }
+
+    private var recordSymbol: String {
+        if case .recording = recorder.state { return "waveform" }
+        if case .denied = recorder.state { return "mic.slash.fill" }
+        return "mic.fill"
+    }
+
+    private var recordColor: Color {
+        if case .recording = recorder.state { return .red }
+        if case .denied = recorder.state { return .gray }
+        return .accentColor
+    }
+
+    private var isRecordPulsing: Bool {
+        if case .recording = recorder.state { return true }
+        if case .requestingPermission = recorder.state { return true }
+        return false
+    }
+
+    private func circle(symbol: String, color: Color, pulsing: Bool) -> some View {
+        ZStack {
+            Circle()
+                .fill(color.opacity(0.15))
+                .frame(width: 160, height: 160)
+            Circle()
+                .fill(color)
+                .frame(width: 110, height: 110)
+            Image(systemName: symbol)
+                .font(.system(size: 40))
+                .foregroundStyle(.white)
+        }
+        .symbolEffect(.pulse, isActive: pulsing)
+        .scaleEffect(isPressing ? 1.05 : 1.0)
+        .animation(.easeOut(duration: 0.15), value: isPressing)
+    }
+
+    @ViewBuilder
+    private var statusText: some View {
+        switch recorder.state {
+        case .idle, .recorded:
+            Text("버튼을 누르고 있으면 녹음이 시작돼요. (최대 15초)")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .denied:
+            VStack(spacing: 6) {
+                Text("마이크 접근이 꺼져 있어요.")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                Button("마이크 설정 열기") {
+                    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                    openURL(url)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        case .requestingPermission:
+            Text("마이크 권한을 확인하는 중…")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .recording:
+            Text("녹음 중… 손을 떼면 전송돼요.")
+                .font(.footnote)
+                .foregroundStyle(.red)
+        }
+    }
+}

@@ -1,0 +1,10 @@
+.DS_Store
+.codex-derived-data/
+.env
+*.p8
+*.mobileprovision
+**/DerivedData/
+**/build/
+server/data/
+server/secrets/
+iOS/**/xcuserdata/

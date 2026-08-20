@@ -1,0 +1,26 @@
+services:
+  button-server:
+    build: .
+    container_name: button-family-server
+    restart: unless-stopped
+    environment:
+      PORT: "8787"
+      DATA_DIR: /data
+      APNS_KEY_PATH: /run/secrets/AuthKey.p8
+      APNS_KEY_ID: ${APNS_KEY_ID}
+      APNS_TEAM_ID: ${APNS_TEAM_ID}
+      APNS_TOPIC: com.armsone.button
+    ports:
+      - "8787:8787"
+    volumes:
+      - button-data:/data
+      - ./secrets/AuthKey.p8:/run/secrets/AuthKey.p8:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8787/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  button-data:
