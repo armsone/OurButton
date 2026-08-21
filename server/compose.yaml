@@ -1,6 +1,7 @@
 services:
   button-server:
     build: .
+    image: button-family-button-server:fcm-v2
     container_name: button-family-server
     restart: unless-stopped
     environment:

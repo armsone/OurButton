@@ -235,6 +235,14 @@ function json(response, status, body) {
   response.end(encoded);
 }
 
+function noContent(response) {
+  response.writeHead(204, {
+    "cache-control": "no-store",
+    "content-length": "0",
+  });
+  response.end();
+}
+
 async function readJSON(request) {
   const chunks = [];
   let size = 0;
@@ -308,7 +316,7 @@ export async function createButtonServer(options = {}) {
           role: body.role === "parent" ? "parent" : "child",
           environment,
         });
-        return json(response, 204, {});
+        return noContent(response);
       }
 
       const callMatch = url.pathname.match(/^\/v1\/spaces\/([0-9a-f-]+)\/calls$/i);
