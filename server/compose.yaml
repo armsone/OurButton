@@ -10,11 +10,14 @@ services:
       APNS_KEY_ID: ${APNS_KEY_ID}
       APNS_TEAM_ID: ${APNS_TEAM_ID}
       APNS_TOPIC: com.armsone.button
+      # Firebase 서비스 계정 JSON 파일 경로입니다. 파일 내용은 .env에 넣지 않습니다.
+      FCM_SERVICE_ACCOUNT_PATH: /run/secrets/fcm-service-account.json
     ports:
       - "8787:8787"
     volumes:
       - button-data:/data
       - ./secrets/AuthKey.p8:/run/secrets/AuthKey.p8:ro
+      - ./secrets/fcm-service-account.json:/run/secrets/fcm-service-account.json:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8787/health"]
       interval: 30s

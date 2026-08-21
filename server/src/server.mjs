@@ -3,12 +3,16 @@ import { connect } from "node:http2";
 import { createHash, createPrivateKey, sign, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { FCMClient, isPermanentFCMTokenFailure } from "./fcm.mjs";
 
 // Swift Data의 JSON base64 오버헤드까지 포함해 2 MiB 음성 원본을 수용한다.
 const MAX_BODY_BYTES = 3_000_000;
 const APNS_REQUEST_TIMEOUT_MS = 10_000;
 const EVENT_TTL_MS = 10 * 60 * 1000;
 const TOKEN_PATTERN = /^[0-9a-f]{64,256}$/i;
+// FCM 등록 토큰은 형식이 문서화되어 있지 않으므로 보수적이되 관대하게 검사합니다.
+// 대소문자는 의미가 있으므로 저장 시 원형을 유지합니다.
+const FCM_TOKEN_PATTERN = /^[^\s\u0000-\u001f\u007f]{20,4096}$/u;
 const SECRET_PATTERN = /^[0-9a-f]{32}$/i;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -48,6 +52,16 @@ export function notificationPayload(event) {
       senderID: event.senderID,
       targetID: event.targetID,
     },
+  };
+}
+
+// FCM data-only 메시지: 라우팅 메타데이터만 문자열로 전달하고 알림 본문은 싣지 않습니다.
+export function fcmDataPayload(event) {
+  return {
+    version: String(event.version ?? 1),
+    eventID: String(event.id),
+    spaceID: String(event.spaceID),
+    kind: String(event.kind),
   };
 }
 
@@ -163,6 +177,14 @@ class Store {
 
   async register(device) {
     const record = { ...device, updatedAt: new Date().toISOString() };
+    // 같은 기기·공간·플랫폼의 이전 토큰은 정리하고, 다른 플랫폼/기기의 기록은 유지합니다.
+    // platform이 없는 기존 기록은 iOS로 간주합니다.
+    this.devices = this.devices.filter((item) => !(
+      (item.platform ?? "ios") === (record.platform ?? "ios") &&
+      item.deviceID === record.deviceID &&
+      item.spaceID === record.spaceID &&
+      item.token !== record.token
+    ));
     const index = this.devices.findIndex((item) => item.token === device.token);
     if (index >= 0) this.devices[index] = record;
     else this.devices.push(record);
@@ -247,30 +269,44 @@ export async function createButtonServer(options = {}) {
     teamID: process.env.APNS_TEAM_ID,
     topic: process.env.APNS_TOPIC,
   });
+  const fcm = options.fcm ?? new FCMClient({
+    serviceAccountPath: process.env.FCM_SERVICE_ACCOUNT_PATH ?? process.env.GOOGLE_APPLICATION_CREDENTIALS,
+  });
 
   return createServer(async (request, response) => {
     try {
       const url = new URL(request.url, "http://localhost");
       if (request.method === "GET" && url.pathname === "/health") {
-        return json(response, 200, { ok: true, apnsConfigured: apns.isConfigured });
+        const fcmConfigured = typeof fcm.configurationStatus === "function"
+          ? await fcm.configurationStatus()
+          : fcm.isConfigured;
+        return json(response, 200, { ok: true, apnsConfigured: apns.isConfigured, fcmConfigured });
       }
 
       if (request.method === "POST" && url.pathname === "/v1/devices") {
         const body = await readJSON(request);
         const spaceID = String(body.spaceID ?? "").toLowerCase();
-        if (!TOKEN_PATTERN.test(body.token ?? "") || !UUID_PATTERN.test(spaceID) ||
+        const platform = body.platform === undefined ? "ios" : String(body.platform);
+        const isIOS = platform === "ios";
+        // Android는 environment가 의미 없으므로 생략을 허용합니다.
+        const environment = isIOS ? body.environment : (body.environment ?? "production");
+        const tokenValid = isIOS
+          ? TOKEN_PATTERN.test(body.token ?? "")
+          : FCM_TOKEN_PATTERN.test(body.token ?? "");
+        if (!["ios", "android"].includes(platform) || !tokenValid || !UUID_PATTERN.test(spaceID) ||
             !SECRET_PATTERN.test(body.secret ?? "") || !UUID_PATTERN.test(body.deviceID ?? "") ||
-            !["sandbox", "production"].includes(body.environment)) {
+            !["sandbox", "production"].includes(environment)) {
           return json(response, 400, { error: "invalid device registration" });
         }
         await store.register({
-          token: String(body.token).toLowerCase(),
+          token: isIOS ? String(body.token).toLowerCase() : String(body.token),
+          platform,
           spaceID,
           secretHash: secretDigest(body.secret),
           deviceID: String(body.deviceID).toLowerCase(),
           name: String(body.name ?? "가족").slice(0, 20),
           role: body.role === "parent" ? "parent" : "child",
-          environment: body.environment,
+          environment,
         });
         return json(response, 204, {});
       }
@@ -295,7 +331,17 @@ export async function createButtonServer(options = {}) {
         if (recipients.length === 0) return json(response, 202, { delivered: 0 });
         await store.saveEvent(event);
         const payload = notificationPayload(event);
+        const fcmData = fcmDataPayload(event);
         const results = await Promise.allSettled(recipients.map(async (device) => {
+          // platform이 없는 기존 기록은 iOS로 간주합니다.
+          if ((device.platform ?? "ios") === "android") {
+            const result = await fcm.send(device, fcmData);
+            if (isPermanentFCMTokenFailure(result)) await store.removeToken(device.token);
+            // FCM 오류 본문에는 공급자 진단 정보가 포함될 수 있으므로 서버 로그에
+            // 그대로 남기지 않습니다. 상태 코드만 운영 진단에 사용합니다.
+            if (result.status !== 200) throw new Error(`FCM request failed with status ${result.status}`);
+            return;
+          }
           const result = await apns.send(device, payload);
           if (result.status === 410 || (result.status === 400 && /BadDeviceToken|Unregistered/.test(result.body))) {
             await store.removeToken(device.token);
