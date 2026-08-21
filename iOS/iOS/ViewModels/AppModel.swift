@@ -39,6 +39,7 @@ final class AppModel {
     private(set) var incomingEvent: CallEvent?
     private(set) var lastCallActivity: CallActivity?
     private(set) var nearbyMembers: [NearbyFamilyMember] = []
+    private(set) var callHistory: [CallHistoryEntry] = []
     var selectedTargetID: UUID?
     var isWidgetVoiceComposerPresented = false
     var errorMessage: String?
@@ -53,6 +54,7 @@ final class AppModel {
     private let bluetooth = BluetoothTransport()
     private let demo = LocalDemoTransport()
     private let localNotifications = LocalCallNotificationService()
+    private let historyStore: CallHistoryStore
     private let defaults: UserDefaults
     private let deviceID: UUID
     private var recentlyReceived: [UUID: Date] = [:]
@@ -99,8 +101,10 @@ final class AppModel {
         return membersInCurrentSpace.first { $0.id == selectedTargetID && !$0.isCurrentDevice }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard,
+         historyStore: CallHistoryStore = CallHistoryStore()) {
         self.defaults = defaults
+        self.historyStore = historyStore
         if let storedID = defaults.string(forKey: Keys.deviceID),
            let parsedID = UUID(uuidString: storedID) {
             self.deviceID = parsedID
@@ -117,6 +121,7 @@ final class AppModel {
         if let raw = defaults.string(forKey: Keys.role) {
             self.role = FamilyRole(rawValue: raw)
         }
+        self.callHistory = historyStore.entries.filter { $0.spaceID == space?.id }
         wireTransport(multipeer)
         wireTransport(bluetooth)
         wireTransport(demo)
@@ -177,12 +182,18 @@ final class AppModel {
         selectedTargetID = nil
         sentCallIDs = [:]
         nearbyMembers = []
+        historyStore.clear()
+        callHistory = []
         defaults.removeObject(forKey: Keys.space)
         defaults.removeObject(forKey: Keys.role)
         restartTransport()
     }
 
     private func setSpace(_ space: FamilySpace) {
+        if let currentSpace = self.space, currentSpace.id != space.id {
+            historyStore.clear()
+            callHistory = []
+        }
         self.space = space
         if let data = try? JSONEncoder().encode(space) {
             defaults.set(data, forKey: Keys.space)
@@ -315,6 +326,11 @@ final class AppModel {
         lastCallActivity = nil
     }
 
+    func replayVoice(from entry: CallHistoryEntry) {
+        guard let data = historyStore.voiceData(for: entry) else { return }
+        voiceMessagePlayer.play(data)
+    }
+
     func toggleRecipient(_ member: NearbyFamilyMember) {
         guard !member.isCurrentDevice else { return }
         selectedTargetID = selectedTargetID == member.id ? nil : member.id
@@ -388,6 +404,8 @@ final class AppModel {
                 kind: .sent,
                 message: "\(destination) \(kind.title)을 보냈어요."
             )
+            historyStore.recordSent(event, targetName: targetName)
+            refreshCallHistory()
         }
         if isDemoMode {
             do {
@@ -450,6 +468,11 @@ final class AppModel {
         // 대상이 아닌 기기도 징검다리 중계는 하지만 화면·소리·플래시는 실행하지 않는다.
         if let targetID = event.targetID, targetID != deviceID { return }
 
+        if [.quietAlert, .dingDong, .voiceMessage].contains(event.kind) {
+            historyStore.recordReceived(event)
+            refreshCallHistory()
+        }
+
         let isActive = UIApplication.shared.applicationState == .active
         if event.kind == .quietAlert || event.kind == .dingDong || event.kind == .voiceMessage {
             flashAlert.flash()
@@ -483,7 +506,10 @@ final class AppModel {
                 scheduleAutomaticDismissal(of: event)
             }
         case .acknowledge:
-            guard let ackFor = event.ackFor, sentCallIDs[ackFor] != nil else { return }
+            guard let ackFor = event.ackFor else { return }
+            let wasRecorded = historyStore.markAcknowledged(eventID: ackFor, by: event.senderName)
+            if wasRecorded { refreshCallHistory() }
+            guard sentCallIDs[ackFor] != nil || wasRecorded else { return }
             lastCallActivity = CallActivity(
                 kind: .acknowledged,
                 message: "\(event.senderName)님이 호출을 확인했어요."
@@ -537,6 +563,10 @@ final class AppModel {
 
     private func remember(_ event: CallEvent, at date: Date = .now) {
         recentlyReceived[event.id] = date
+    }
+
+    private func refreshCallHistory() {
+        callHistory = historyStore.entries.filter { $0.spaceID == space?.id }
     }
 
     private func updateNearbyMember(from event: CallEvent, at date: Date) {

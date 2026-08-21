@@ -98,7 +98,13 @@ struct BigActionButton: View {
 struct FamilyPresenceList: View {
     let members: [NearbyFamilyMember]
     let selectedID: UUID?
+    let status: TransportStatus
     let onSelect: (NearbyFamilyMember) -> Void
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -106,42 +112,52 @@ struct FamilyPresenceList: View {
                 Label("우리 공간", systemImage: "person.3.fill")
                     .font(.headline)
                 Spacer()
+                CompactTransportStatus(status: status)
                 Text("\(members.count)명")
-                    .font(.caption.weight(.semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(members) { member in
-                Button {
-                    onSelect(member)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: member.role?.symbolName ?? "iphone")
-                            .foregroundStyle(member.isCurrentDevice ? Color.accentColor : Color.green)
-                            .frame(width: 22)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(member.name)
-                                .font(.subheadline.weight(.medium))
-                            Text(member.isCurrentDevice
-                                 ? "이 기기 · \(member.role?.title ?? "역할 미정")"
-                                 : "징검다리 연결 · \(member.role?.title ?? "가족")")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                ForEach(members) { member in
+                    Button {
+                        onSelect(member)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: member.role?.symbolName ?? "iphone")
+                                .foregroundStyle(member.isCurrentDevice ? Color.accentColor : Color.green)
+                                .frame(width: 20)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(member.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                Text(member.isCurrentDevice
+                                     ? "이 기기 · \(member.role?.title ?? "역할 미정")"
+                                     : "연결됨 · \(member.role?.title ?? "가족")")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                            Spacer(minLength: 2)
+                            if selectedID == member.id {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(Color.accentColor)
+                            } else {
+                                Circle()
+                                    .fill(member.isCurrentDevice ? Color.accentColor : Color.green)
+                                    .frame(width: 7, height: 7)
+                            }
                         }
-                        Spacer()
-                        if selectedID == member.id {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Color.accentColor)
-                        } else {
-                            Circle()
-                                .fill(member.isCurrentDevice ? Color.accentColor : Color.green)
-                                .frame(width: 8, height: 8)
-                        }
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
+                    .buttonStyle(.plain)
+                    .disabled(member.isCurrentDevice)
+                    .accessibilityHint(member.isCurrentDevice ? "현재 기기" : "이 사람에게만 보내려면 선택하세요")
                 }
-                .buttonStyle(.plain)
-                .disabled(member.isCurrentDevice)
-                .accessibilityHint(member.isCurrentDevice ? "현재 기기" : "이 사람에게만 보내려면 선택하세요")
             }
 
             Text(selectedID == nil ? "선택하지 않으면 모두에게 보내요." : "선택한 한 사람에게만 보내요.")
@@ -154,6 +170,41 @@ struct FamilyPresenceList: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(Color.secondary.opacity(0.15), lineWidth: 1)
         )
+    }
+}
+
+private struct CompactTransportStatus: View {
+    let status: TransportStatus
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(shortDescription)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(status.description)
+    }
+
+    private var shortDescription: String {
+        switch status {
+        case .idle: return "대기"
+        case .searching: return "연결 중"
+        case .connected(let count): return "\(count)대 연결"
+        case .demo: return "데모"
+        }
+    }
+
+    private var color: Color {
+        switch status {
+        case .idle: return .secondary
+        case .searching: return .orange
+        case .connected: return .green
+        case .demo: return .purple
+        }
     }
 }
 
@@ -175,5 +226,97 @@ struct CallActivityBanner: View {
         }
         .padding(14)
         .background(.background, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+struct CallHistoryList: View {
+    let entries: [CallHistoryEntry]
+    let onReplayVoice: (CallHistoryEntry) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("최근 기록", systemImage: "clock.arrow.circlepath")
+                .font(.headline)
+
+            if entries.isEmpty {
+                Text("아직 호출 기록이 없어요.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ForEach(entries.prefix(20)) { entry in
+                    historyRow(entry)
+                    if entry.id != entries.prefix(20).last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.secondary.opacity(0.15), lineWidth: 1)
+        )
+    }
+
+    private func historyRow(_ entry: CallHistoryEntry) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol(for: entry))
+                .foregroundStyle(color(for: entry))
+                .frame(width: 24)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(message(for: entry))
+                    .font(.subheadline.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(entry.date.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                if !entry.acknowledgedBy.isEmpty {
+                    Label("확인: \(entry.acknowledgedBy.joined(separator: ", "))", systemImage: "checkmark.circle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.green)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if entry.hasReplayableVoice {
+                Button {
+                    onReplayVoice(entry)
+                } label: {
+                    Label("다시 듣기", systemImage: "play.circle.fill")
+                        .labelStyle(.iconOnly)
+                        .font(.title2)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.orange)
+                .accessibilityLabel("\(entry.counterpartName) 음성 다시 듣기")
+            }
+        }
+    }
+
+    private func message(for entry: CallHistoryEntry) -> String {
+        switch entry.direction {
+        case .sent:
+            let destination = entry.counterpartName == "모두"
+                ? "모두에게"
+                : "\(entry.counterpartName)님에게"
+            return "\(destination) \(entry.kind.title)을 보냈어요."
+        case .received:
+            return "\(entry.counterpartName)님의 \(entry.kind.title)이 왔어요."
+        }
+    }
+
+    private func symbol(for entry: CallHistoryEntry) -> String {
+        if entry.kind == .voiceMessage { return "waveform.circle.fill" }
+        return entry.direction == .sent ? "arrow.up.circle.fill" : "arrow.down.circle.fill"
+    }
+
+    private func color(for entry: CallHistoryEntry) -> Color {
+        if entry.kind == .voiceMessage { return .orange }
+        if entry.kind == .dingDong { return Color.accentColor }
+        return .secondary
     }
 }

@@ -15,6 +15,7 @@ struct ChildHomeView: View {
                     FamilyPresenceList(
                         members: model.membersInCurrentSpace,
                         selectedID: model.selectedTargetID,
+                        status: model.transportStatus,
                         onSelect: model.toggleRecipient
                     )
 
@@ -22,24 +23,7 @@ struct ChildHomeView: View {
                         CallActivityBanner(activity: activity, dismiss: model.clearCallActivity)
                     }
 
-                    TransportStatusBadge(status: model.transportStatus)
-
-                    VStack(spacing: 16) {
-                        Image(systemName: "bell.and.waves.left.and.right")
-                            .font(.system(size: 64))
-                            .foregroundStyle(Color.accentColor)
-                            .symbolEffect(.bounce, options: .repeat(1), value: model.transportStatus.isConnected)
-                        Text("기다리는 중이에요")
-                            .font(.title2.bold())
-                        Text("가족이 부르면 화면에 표시돼요. “띵동 알림”은 소리와 함께,\n“조용히 알림”은 소리 없이 와요. 가까이 있으면 화면을 닫아도 블루투스로 받을 수 있어요.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(32)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .shadow(color: .black.opacity(0.05), radius: 10, y: 4)
+                    CallHistoryList(entries: model.callHistory, onReplayVoice: model.replayVoice)
 
                     if model.isDemoMode {
                         Text("데모 모드: 보낸 호출이 이 기기로 돌아와요.")

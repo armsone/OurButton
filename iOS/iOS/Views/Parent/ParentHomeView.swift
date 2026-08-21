@@ -17,11 +17,17 @@ struct ParentHomeView: View {
                     FamilyPresenceList(
                         members: model.membersInCurrentSpace,
                         selectedID: model.selectedTargetID,
+                        status: model.transportStatus,
                         onSelect: model.toggleRecipient
                     )
-                    header
                     if let activity = model.lastCallActivity {
                         CallActivityBanner(activity: activity, dismiss: model.clearCallActivity)
+                    }
+                    CallHistoryList(entries: model.callHistory, onReplayVoice: model.replayVoice)
+                    if model.isDemoMode {
+                        Text("데모 모드: 보낸 호출이 이 기기로 다시 전달돼요.")
+                            .font(.caption)
+                            .foregroundStyle(.purple)
                     }
                 }
             }
@@ -53,18 +59,6 @@ struct ParentHomeView: View {
         }
         .sensoryFeedback(.success, trigger: dingDongSent)
         .sensoryFeedback(.success, trigger: quietAlertSent)
-    }
-
-    private var header: some View {
-        VStack(spacing: 10) {
-            TransportStatusBadge(status: model.transportStatus)
-            if model.isDemoMode {
-                Text("데모 모드: 보낸 호출이 이 기기로 다시 전달돼요.")
-                    .font(.caption)
-                    .foregroundStyle(.purple)
-            }
-        }
-        .padding(.top, 8)
     }
 
     private var actionCards: some View {
