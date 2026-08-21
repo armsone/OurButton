@@ -60,16 +60,18 @@ struct ChildHomeView: View {
             HomeActionButton(
                 title: "조용히 알림",
                 symbolName: "bell.slash.circle.fill",
-                color: .secondary
+                color: .secondary,
+                cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
                 guard !model.shouldSuppressQuietAlertTap() else { return }
-                model.sendQuietAlert(to: model.selectedRecipient)
-                quietAlertSent.toggle()
+                if model.sendQuietAlert(to: model.selectedRecipient) {
+                    quietAlertSent.toggle()
+                }
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
-                        guard !isHoldingQuietAlert else { return }
+                        guard !isHoldingQuietAlert, !model.isCallCooldownActive else { return }
                         isHoldingQuietAlert = true
                         model.beginQuietAlertHold()
                     }
@@ -83,10 +85,12 @@ struct ChildHomeView: View {
             HomeActionButton(
                 title: "띵동 알림",
                 symbolName: "bell.badge.fill",
-                color: .accentColor
+                color: .accentColor,
+                cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
-                model.sendDingDong(to: model.selectedRecipient)
-                dingDongSent.toggle()
+                if model.sendDingDong(to: model.selectedRecipient) {
+                    dingDongSent.toggle()
+                }
             }
             .accessibilityHint("띵동 소리와 함께 부모와 가족에게 호출을 보내요")
         }

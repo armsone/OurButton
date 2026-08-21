@@ -50,9 +50,9 @@ struct VoiceMessageView: View {
         }
         .onChange(of: recorder.state) { _, newState in
             guard case .recorded = newState, let data = recorder.recordedData else { return }
-            model.sendVoiceMessage(data, to: model.selectedRecipient)
+            let didSend = model.sendVoiceMessage(data, to: model.selectedRecipient)
             recorder.reset()
-            sentPulse = true
+            sentPulse = didSend
             Task {
                 try? await Task.sleep(for: .seconds(2))
                 sentPulse = false
@@ -80,6 +80,7 @@ struct VoiceMessageView: View {
             )
             .onChange(of: isPressing) { _, pressing in
                 if pressing {
+                    guard !model.isCallCooldownActive else { return }
                     sentPulse = false
                     recorder.beginPressHold()
                 } else {
@@ -100,6 +101,7 @@ struct VoiceMessageView: View {
     }
 
     private var recordColor: Color {
+        if model.isCallCooldownActive { return .gray }
         if case .recording = recorder.state { return .red }
         if case .denied = recorder.state { return .gray }
         return .accentColor
@@ -130,7 +132,12 @@ struct VoiceMessageView: View {
 
     @ViewBuilder
     private var statusText: some View {
-        switch recorder.state {
+        if model.isCallCooldownActive {
+            Text("\(model.callCooldownRemainingSeconds)초 후 다시 보낼 수 있어요.")
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.secondary)
+        } else {
+            switch recorder.state {
         case .idle, .recorded:
             Text("버튼을 누르고 있으면 녹음이 시작돼요. (최대 15초)")
                 .font(.footnote)
@@ -154,6 +161,7 @@ struct VoiceMessageView: View {
             Text("녹음 중… 손을 떼면 전송돼요.")
                 .font(.footnote)
                 .foregroundStyle(.red)
+            }
         }
     }
 }

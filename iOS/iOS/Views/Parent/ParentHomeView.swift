@@ -66,16 +66,18 @@ struct ParentHomeView: View {
             HomeActionButton(
                 title: "조용히 알림",
                 symbolName: "bell.slash.circle.fill",
-                color: .secondary
+                color: .secondary,
+                cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
                 guard !model.shouldSuppressQuietAlertTap() else { return }
-                model.sendQuietAlert(to: model.selectedRecipient)
-                quietAlertSent.toggle()
+                if model.sendQuietAlert(to: model.selectedRecipient) {
+                    quietAlertSent.toggle()
+                }
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
-                        guard !isHoldingQuietAlert else { return }
+                        guard !isHoldingQuietAlert, !model.isCallCooldownActive else { return }
                         isHoldingQuietAlert = true
                         model.beginQuietAlertHold()
                     }
@@ -89,17 +91,20 @@ struct ParentHomeView: View {
             HomeActionButton(
                 title: "띵동 알림",
                 symbolName: "bell.badge.fill",
-                color: .accentColor
+                color: .accentColor,
+                cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
-                model.sendDingDong(to: model.selectedRecipient)
-                dingDongSent.toggle()
+                if model.sendDingDong(to: model.selectedRecipient) {
+                    dingDongSent.toggle()
+                }
             }
             .accessibilityHint("띵동 소리와 함께 알림 화면을 상대 기기에 보여요")
 
             HomeActionButton(
                 title: "목소리 전달",
                 symbolName: "mic.circle.fill",
-                color: .orange
+                color: .orange,
+                cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
                 showVoiceSheet = true
             }
@@ -113,21 +118,34 @@ struct HomeActionButton: View {
     let title: String
     let symbolName: String
     let color: Color
+    var cooldownSeconds = 0
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 7) {
-                Image(systemName: symbolName)
-                    .font(.system(size: 25, weight: .semibold))
-                    .foregroundStyle(color)
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 7) {
+                    Image(systemName: symbolName)
+                        .font(.system(size: 25, weight: .semibold))
+                        .foregroundStyle(color)
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .frame(maxWidth: .infinity, minHeight: 78)
+
+                if cooldownSeconds > 0 {
+                    Text("\(cooldownSeconds)초")
+                        .font(.caption2.monospacedDigit().weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(.thinMaterial, in: Capsule())
+                        .padding(6)
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 78)
             .padding(.horizontal, 4)
             .background(.background, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
@@ -136,5 +154,8 @@ struct HomeActionButton: View {
             )
         }
         .buttonStyle(.plain)
+        .disabled(cooldownSeconds > 0)
+        .opacity(cooldownSeconds > 0 ? 0.58 : 1)
+        .accessibilityValue(cooldownSeconds > 0 ? "\(cooldownSeconds)초 후 사용 가능" : "사용 가능")
     }
 }

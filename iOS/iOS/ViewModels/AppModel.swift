@@ -40,6 +40,7 @@ final class AppModel {
     private(set) var lastCallActivity: CallActivity?
     private(set) var nearbyMembers: [NearbyFamilyMember] = []
     private(set) var callHistory: [CallHistoryEntry] = []
+    private(set) var callCooldownRemainingSeconds = 0
     var selectedTargetID: UUID?
     var isWidgetVoiceComposerPresented = false
     var errorMessage: String?
@@ -63,6 +64,8 @@ final class AppModel {
     private var presenceTask: Task<Void, Never>?
     private var quietAlertHoldTask: Task<Void, Never>?
     private var quietAlertHoldSirenTriggered = false
+    private var callCooldown = CallCooldownGate(duration: 10)
+    private var callCooldownTask: Task<Void, Never>?
 
     private enum Keys {
         static let space = "familySpace"
@@ -79,6 +82,8 @@ final class AppModel {
     }
 
     var activeTransport: CallTransport { isDemoMode ? demo : multipeer }
+
+    var isCallCooldownActive: Bool { callCooldownRemainingSeconds > 0 }
 
     var membersInCurrentSpace: [NearbyFamilyMember] {
         let own = NearbyFamilyMember(
@@ -173,6 +178,9 @@ final class AppModel {
         incomingDismissTask?.cancel()
         presenceTask?.cancel()
         quietAlertHoldTask?.cancel()
+        callCooldownTask?.cancel()
+        callCooldown.reset()
+        callCooldownRemainingSeconds = 0
         dingDongPlayer.stop()
         voiceMessagePlayer.stop()
         space = nil
@@ -271,7 +279,8 @@ final class AppModel {
         }
     }
 
-    func sendQuietAlert(to recipient: NearbyFamilyMember? = nil) {
+    @discardableResult
+    func sendQuietAlert(to recipient: NearbyFamilyMember? = nil) -> Bool {
         sendEvent(kind: .quietAlert, targetID: recipient?.id, targetName: recipient?.name)
     }
 
@@ -298,14 +307,16 @@ final class AppModel {
         return true
     }
 
-    func sendDingDong(to recipient: NearbyFamilyMember? = nil) {
+    @discardableResult
+    func sendDingDong(to recipient: NearbyFamilyMember? = nil) -> Bool {
         sendEvent(kind: .dingDong, targetID: recipient?.id, targetName: recipient?.name)
     }
 
-    func sendVoiceMessage(_ data: Data, to recipient: NearbyFamilyMember? = nil) {
-        guard role == .parent else { return }
-        sendEvent(kind: .voiceMessage, voiceData: data,
-                  targetID: recipient?.id, targetName: recipient?.name)
+    @discardableResult
+    func sendVoiceMessage(_ data: Data, to recipient: NearbyFamilyMember? = nil) -> Bool {
+        guard role == .parent else { return false }
+        return sendEvent(kind: .voiceMessage, voiceData: data,
+                         targetID: recipient?.id, targetName: recipient?.name)
     }
 
     func acknowledge(_ event: CallEvent) {
@@ -346,6 +357,7 @@ final class AppModel {
     }
 
     func applicationDidBecomeActive() {
+        refreshCallCooldown()
         bluetooth.refreshConnections()
         multipeer.refreshConnections()
         localNotifications.clearDeliveredCalls()
@@ -376,7 +388,7 @@ final class AppModel {
         case "ding":
             sendDingDong()
         case "voice":
-            guard role == .parent else { return }
+            guard role == .parent, !isCallCooldownActive else { return }
             selectedTargetID = nil
             isWidgetVoiceComposerPresented = true
         case "open":
@@ -386,10 +398,15 @@ final class AppModel {
         }
     }
 
+    @discardableResult
     private func sendEvent(kind: CallEvent.Kind, voiceData: Data? = nil,
                            ackFor: UUID? = nil, targetID: UUID? = nil,
-                           targetName: String? = nil, reportErrors: Bool = true) {
-        guard let space else { return }
+                           targetName: String? = nil, reportErrors: Bool = true) -> Bool {
+        guard let space else { return false }
+        if [.quietAlert, .dingDong, .voiceMessage].contains(kind),
+           !beginCallCooldownIfAvailable() {
+            return false
+        }
         let event = CallEvent(kind: kind, spaceID: space.id,
                               senderName: displayName.isEmpty ? "가족" : displayName,
                               senderID: deviceID, senderRole: role,
@@ -413,7 +430,7 @@ final class AppModel {
             } catch {
                 if reportErrors { errorMessage = error.localizedDescription }
             }
-            return
+            return true
         }
 
         var didSend = false
@@ -448,6 +465,29 @@ final class AppModel {
         if !didSend, reportErrors {
             errorMessage = lastError?.localizedDescription ?? TransportError.noPeers.localizedDescription
         }
+        return true
+    }
+
+    private func beginCallCooldownIfAvailable(at date: Date = .now) -> Bool {
+        guard callCooldown.beginIfAvailable(at: date) else {
+            refreshCallCooldown(at: date)
+            return false
+        }
+        refreshCallCooldown(at: date)
+        callCooldownTask?.cancel()
+        callCooldownTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                self.refreshCallCooldown()
+                if !self.isCallCooldownActive { return }
+            }
+        }
+        return true
+    }
+
+    private func refreshCallCooldown(at date: Date = .now) {
+        callCooldownRemainingSeconds = callCooldown.remainingSeconds(at: date)
     }
 
     private func handleIncoming(_ event: CallEvent, receivedRemotely: Bool = false) {
