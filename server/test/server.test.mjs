@@ -89,6 +89,35 @@ test("ding notification uses bundled three-ding sound", () => {
   assert.equal(payload.aps.sound, "dingdong3.wav");
 });
 
+test("siren notification uses bundled siren sound", () => {
+  const payload = notificationPayload({
+    id: "2f3262c5-b9c7-4ca2-9569-d02978a78345",
+    kind: "siren",
+    spaceID: "58f75b02-0e62-43db-bcd5-6e6f78396f8f",
+    senderName: "가족",
+  });
+  assert.equal(payload.aps.sound, "siren.wav");
+  assert.equal(payload.aps.alert.body, "긴급 사이렌 호출이 왔어요.");
+  assert.equal(payload.button.kind, "siren");
+});
+
+test("siren call is accepted and pushed to another device", async (context) => {
+  const pushes = [];
+  const { origin } = await startServer(context, { apns: fakePush(pushes) });
+  const registration = await registerDevice(origin, {
+    token: "a".repeat(64),
+    deviceID: "086b7a17-9347-4b3d-b338-22031e236081",
+    environment: "sandbox",
+  });
+  assert.equal(registration.status, 204);
+
+  const { response } = await sendCall(origin, { kind: "siren", senderRole: "child" });
+  assert.equal(response.status, 202);
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].payload.button.kind, "siren");
+  assert.equal(pushes[0].payload.aps.sound, "siren.wav");
+});
+
 test("targeted call pushes only the selected device", async (context) => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "button-target-test-"));
   const pushes = [];

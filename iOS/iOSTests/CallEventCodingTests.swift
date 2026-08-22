@@ -27,6 +27,14 @@ final class CallEventCodingTests: XCTestCase {
         XCTAssertNil(decoded.voiceData)
     }
 
+    func testSirenRoundTrip() throws {
+        let event = CallEvent(kind: .siren, spaceID: spaceID, senderName: "엄마")
+        let decoded = try CallEventCoder.decode(try CallEventCoder.encode(event))
+        XCTAssertEqual(decoded.kind, .siren)
+        XCTAssertEqual(decoded.spaceID, spaceID)
+        XCTAssertEqual(CallEvent.Kind.siren.rawValue, "siren")
+    }
+
     func testTargetedCallRoundTripKeepsVersionOne() throws {
         let targetID = UUID()
         let event = CallEvent(

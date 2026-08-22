@@ -93,7 +93,7 @@ final class CallHistoryStore {
     private func record(_ event: CallEvent,
                         direction: CallHistoryEntry.Direction,
                         counterpartName: String) {
-        guard [.quietAlert, .dingDong, .voiceMessage].contains(event.kind),
+        guard [.quietAlert, .siren, .dingDong, .voiceMessage].contains(event.kind),
               !entries.contains(where: { $0.id == event.id }) else { return }
 
         var voiceFileName: String?
@@ -176,6 +176,6 @@ final class CallHistoryStore {
               let decoded = try? JSONDecoder().decode([CallHistoryEntry].self, from: data) else {
             return []
         }
-        return decoded.filter { [.quietAlert, .dingDong, .voiceMessage].contains($0.kind) }
+        return decoded.filter { [.quietAlert, .siren, .dingDong, .voiceMessage].contains($0.kind) }
     }
 }

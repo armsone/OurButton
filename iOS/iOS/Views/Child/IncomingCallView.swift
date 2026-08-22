@@ -59,6 +59,7 @@ struct IncomingCallView: View {
         switch event.kind {
         case .voiceMessage: return "mic.circle.fill"
         case .quietAlert: return "bell.slash.circle.fill"
+        case .siren: return "exclamationmark.triangle.fill"
         case .dingDong, .acknowledge, .presence: return "bell.circle.fill"
         }
     }
@@ -67,6 +68,7 @@ struct IncomingCallView: View {
         switch event.kind {
         case .voiceMessage: return .orange
         case .quietAlert: return .secondary
+        case .siren: return .red
         case .dingDong, .acknowledge, .presence: return .accentColor
         }
     }

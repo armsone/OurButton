@@ -6,6 +6,7 @@ struct CallEvent: Codable, Equatable, Identifiable {
     enum Kind: String, Codable {
         /// 소리 없이 알림 화면만 띄우는 "조용히 알림".
         case quietAlert
+        case siren
         case dingDong
         case voiceMessage
         case acknowledge
@@ -15,6 +16,7 @@ struct CallEvent: Codable, Equatable, Identifiable {
         var title: String {
             switch self {
             case .quietAlert: return "조용한 호출"
+            case .siren: return "사이렌 호출"
             case .dingDong: return "띵동 호출"
             case .voiceMessage: return "음성 메시지"
             case .acknowledge: return "확인"

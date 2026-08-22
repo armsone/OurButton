@@ -40,9 +40,17 @@ struct ChildHomeView: View {
                 }
             }
         }
-        .navigationTitle(model.space?.name ?? "버튼")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                HomeNavigationTitle(
+                    title: model.space?.name ?? "버튼",
+                    status: model.quietAlertHoldRemainingSeconds > 0
+                        ? "사이렌까지 \(model.quietAlertHoldRemainingSeconds)초"
+                        : nil
+                )
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink {
                     SettingsView()
@@ -80,7 +88,7 @@ struct ChildHomeView: View {
                         model.endQuietAlertHold()
                     }
             )
-            .accessibilityHint("소리 없이 부모와 가족에게 호출을 보내요")
+            .accessibilityHint("탭하면 소리 없이 알리고, 5초간 누르면 부모와 가족 기기에 사이렌을 보내요")
 
             HomeActionButton(
                 title: "띵동 알림",

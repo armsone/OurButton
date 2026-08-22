@@ -41,6 +41,7 @@ final class AppModel {
     private(set) var nearbyMembers: [NearbyFamilyMember] = []
     private(set) var callHistory: [CallHistoryEntry] = []
     private(set) var callCooldownRemainingSeconds = 0
+    private(set) var quietAlertHoldRemainingSeconds = 0
     var selectedTargetID: UUID?
     var isWidgetVoiceComposerPresented = false
     var errorMessage: String?
@@ -73,6 +74,7 @@ final class AppModel {
         static let displayName = "displayName"
         static let demoMode = "demoMode"
         static let deviceID = "deviceID"
+        static let pendingVoiceEventID = "pendingVoiceEventID"
     }
 
     var phase: Phase {
@@ -83,7 +85,7 @@ final class AppModel {
 
     var activeTransport: CallTransport { isDemoMode ? demo : multipeer }
 
-    var isCallCooldownActive: Bool { callCooldownRemainingSeconds > 0 }
+    var isCallCooldownActive: Bool { role == .child && callCooldownRemainingSeconds > 0 }
 
     var membersInCurrentSpace: [NearbyFamilyMember] {
         let own = NearbyFamilyMember(
@@ -159,6 +161,11 @@ final class AppModel {
     func select(role: FamilyRole) {
         self.role = role
         defaults.set(role.rawValue, forKey: Keys.role)
+        if role == .parent {
+            callCooldownTask?.cancel()
+            callCooldown.reset()
+            callCooldownRemainingSeconds = 0
+        }
         if role == .child {
             localNotifications.requestAuthorization()
         }
@@ -169,6 +176,8 @@ final class AppModel {
     /// 공간은 유지한 채 역할 선택 화면으로 되돌아간다.
     func leaveRoleOnly() {
         presenceTask?.cancel()
+        quietAlertHoldTask?.cancel()
+        quietAlertHoldRemainingSeconds = 0
         role = nil
         nearbyMembers = []
         defaults.removeObject(forKey: Keys.role)
@@ -178,6 +187,7 @@ final class AppModel {
         incomingDismissTask?.cancel()
         presenceTask?.cancel()
         quietAlertHoldTask?.cancel()
+        quietAlertHoldRemainingSeconds = 0
         callCooldownTask?.cancel()
         callCooldown.reset()
         callCooldownRemainingSeconds = 0
@@ -194,6 +204,7 @@ final class AppModel {
         callHistory = []
         defaults.removeObject(forKey: Keys.space)
         defaults.removeObject(forKey: Keys.role)
+        defaults.removeObject(forKey: Keys.pendingVoiceEventID)
         restartTransport()
     }
 
@@ -287,17 +298,25 @@ final class AppModel {
     func beginQuietAlertHold() {
         quietAlertHoldTask?.cancel()
         quietAlertHoldSirenTriggered = false
+        quietAlertHoldRemainingSeconds = 5
         quietAlertHoldTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            for remaining in stride(from: 4, through: 1, by: -1) {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                self.quietAlertHoldRemainingSeconds = remaining
+            }
+            try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled, let self else { return }
+            self.quietAlertHoldRemainingSeconds = 0
             self.quietAlertHoldSirenTriggered = true
-            self.dingDongPlayer.playSiren()
+            _ = self.sendSiren(to: self.selectedRecipient)
         }
     }
 
     func endQuietAlertHold() {
         quietAlertHoldTask?.cancel()
         quietAlertHoldTask = nil
+        quietAlertHoldRemainingSeconds = 0
     }
 
     /// 길게 눌러 사이렌이 실행된 직후라면 이어지는 탭에서 평소의 조용히 알림 전송을 막는다.
@@ -310,6 +329,11 @@ final class AppModel {
     @discardableResult
     func sendDingDong(to recipient: NearbyFamilyMember? = nil) -> Bool {
         sendEvent(kind: .dingDong, targetID: recipient?.id, targetName: recipient?.name)
+    }
+
+    @discardableResult
+    func sendSiren(to recipient: NearbyFamilyMember? = nil) -> Bool {
+        sendEvent(kind: .siren, targetID: recipient?.id, targetName: recipient?.name)
     }
 
     @discardableResult
@@ -351,6 +375,7 @@ final class AppModel {
         incomingDismissTask?.cancel()
         incomingEvent = nil
         quietAlertHoldTask?.cancel()
+        quietAlertHoldRemainingSeconds = 0
         dingDongPlayer.stop()
         voiceMessagePlayer.stop()
         bluetooth.refreshConnections()
@@ -360,8 +385,13 @@ final class AppModel {
         refreshCallCooldown()
         bluetooth.refreshConnections()
         multipeer.refreshConnections()
-        localNotifications.clearDeliveredCalls()
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
+            for userInfo in await self.localNotifications.deliveredRemoteVoiceUserInfos() {
+                _ = await RemoteNotificationRouter.route(userInfo)
+            }
+            self.playPendingVoiceIfNeeded()
+            self.localNotifications.clearDeliveredCalls()
             await localNotifications.ensureAuthorization()
             await push.refreshRegistrationIfAuthorized()
         }
@@ -388,7 +418,7 @@ final class AppModel {
         case "ding":
             sendDingDong()
         case "voice":
-            guard role == .parent, !isCallCooldownActive else { return }
+            guard role == .parent else { return }
             selectedTargetID = nil
             isWidgetVoiceComposerPresented = true
         case "open":
@@ -403,7 +433,8 @@ final class AppModel {
                            ackFor: UUID? = nil, targetID: UUID? = nil,
                            targetName: String? = nil, reportErrors: Bool = true) -> Bool {
         guard let space else { return false }
-        if [.quietAlert, .dingDong, .voiceMessage].contains(kind),
+        if role == .child,
+           [.quietAlert, .siren, .dingDong, .voiceMessage].contains(kind),
            !beginCallCooldownIfAvailable() {
             return false
         }
@@ -412,7 +443,7 @@ final class AppModel {
                               senderID: deviceID, senderRole: role,
                               targetID: targetID, voiceData: voiceData, ackFor: ackFor)
         remember(event)
-        if [.quietAlert, .dingDong, .voiceMessage].contains(kind) {
+        if [.quietAlert, .siren, .dingDong, .voiceMessage].contains(kind) {
             let now = Date()
             sentCallIDs = sentCallIDs.filter { now.timeIntervalSince($0.value) < 600 }
             sentCallIDs[event.id] = now
@@ -508,13 +539,13 @@ final class AppModel {
         // 대상이 아닌 기기도 징검다리 중계는 하지만 화면·소리·플래시는 실행하지 않는다.
         if let targetID = event.targetID, targetID != deviceID { return }
 
-        if [.quietAlert, .dingDong, .voiceMessage].contains(event.kind) {
+        if [.quietAlert, .siren, .dingDong, .voiceMessage].contains(event.kind) {
             historyStore.recordReceived(event)
             refreshCallHistory()
         }
 
         let isActive = UIApplication.shared.applicationState == .active
-        if event.kind == .quietAlert || event.kind == .dingDong || event.kind == .voiceMessage {
+        if event.kind == .quietAlert || event.kind == .siren || event.kind == .dingDong || event.kind == .voiceMessage {
             flashAlert.flash()
         }
         switch event.kind {
@@ -523,6 +554,15 @@ final class AppModel {
         case .quietAlert:
             if isActive {
                 incomingEvent = event
+                scheduleAutomaticDismissal(of: event)
+            } else {
+                incomingEvent = nil
+                if !receivedRemotely { localNotifications.schedule(for: event) }
+            }
+        case .siren:
+            if isActive {
+                incomingEvent = event
+                dingDongPlayer.playSiren()
                 scheduleAutomaticDismissal(of: event)
             } else {
                 incomingEvent = nil
@@ -539,8 +579,11 @@ final class AppModel {
             }
         case .voiceMessage:
             incomingEvent = isActive ? event : nil
-            if let voice = event.voiceData {
+            if isActive, let voice = event.voiceData {
                 voiceMessagePlayer.play(voice)
+                defaults.removeObject(forKey: Keys.pendingVoiceEventID)
+            } else if event.voiceData != nil {
+                defaults.set(event.id.uuidString, forKey: Keys.pendingVoiceEventID)
             }
             if isActive {
                 scheduleAutomaticDismissal(of: event)
@@ -607,6 +650,21 @@ final class AppModel {
 
     private func refreshCallHistory() {
         callHistory = historyStore.entries.filter { $0.spaceID == space?.id }
+    }
+
+    private func playPendingVoiceIfNeeded() {
+        guard let text = defaults.string(forKey: Keys.pendingVoiceEventID),
+              let eventID = UUID(uuidString: text),
+              let entry = historyStore.entries.first(where: {
+                  $0.id == eventID && $0.spaceID == space?.id && $0.direction == .received
+              }),
+              Date.now.timeIntervalSince(entry.date) <= 600,
+              let data = historyStore.voiceData(for: entry) else {
+            defaults.removeObject(forKey: Keys.pendingVoiceEventID)
+            return
+        }
+        defaults.removeObject(forKey: Keys.pendingVoiceEventID)
+        voiceMessagePlayer.play(data)
     }
 
     private func updateNearbyMember(from event: CallEvent, at date: Date) {

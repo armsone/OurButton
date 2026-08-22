@@ -29,16 +29,19 @@ export function notificationPayload(event) {
   const sender = String(event.senderName || "가족").slice(0, 20);
   const body = event.kind === "quietAlert"
     ? "조용히 호출했어요."
-    : event.kind === "dingDong"
-      ? "띵동 띵동 띵동, 호출이 왔어요."
-      : event.kind === "voiceMessage"
-        ? "음성 메시지가 도착했어요."
-        : "확인했어요.";
+    : event.kind === "siren"
+      ? "긴급 사이렌 호출이 왔어요."
+      : event.kind === "dingDong"
+        ? "띵동 띵동 띵동, 호출이 왔어요."
+        : event.kind === "voiceMessage"
+          ? "음성 메시지가 도착했어요."
+          : "확인했어요.";
   const aps = {
     alert: { title: sender, body },
     "content-available": 1,
     "thread-id": `family-call-${event.spaceID}`,
   };
+  if (event.kind === "siren") aps.sound = "siren.wav";
   if (event.kind === "dingDong") aps.sound = "dingdong3.wav";
   if (event.kind === "voiceMessage") aps.sound = "default";
   return {
@@ -259,7 +262,7 @@ async function readJSON(request) {
 }
 
 function validEvent(event, pathSpaceID) {
-  const kinds = new Set(["quietAlert", "dingDong", "voiceMessage", "acknowledge"]);
+  const kinds = new Set(["quietAlert", "siren", "dingDong", "voiceMessage", "acknowledge"]);
   return event && event.version === 1 && UUID_PATTERN.test(event.id ?? "") &&
     String(event.spaceID).toLowerCase() === pathSpaceID && kinds.has(event.kind) &&
     typeof event.senderName === "string" && event.senderName.trim().length > 0 &&

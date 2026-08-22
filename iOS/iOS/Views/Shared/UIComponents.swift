@@ -1,5 +1,25 @@
 import SwiftUI
 
+struct HomeNavigationTitle: View {
+    let title: String
+    let status: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(title)
+                .font(.headline)
+                .lineLimit(1)
+            Text(status ?? " ")
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(.red)
+                .frame(height: 14)
+                .accessibilityHidden(status == nil)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// 은은한 그러데이션 배경. 모든 화면에 공통으로 깔린다.
 struct CalmBackground: View {
     var body: some View {
@@ -310,11 +330,13 @@ struct CallHistoryList: View {
     }
 
     private func symbol(for entry: CallHistoryEntry) -> String {
+        if entry.kind == .siren { return "exclamationmark.triangle.fill" }
         if entry.kind == .voiceMessage { return "waveform.circle.fill" }
         return entry.direction == .sent ? "arrow.up.circle.fill" : "arrow.down.circle.fill"
     }
 
     private func color(for entry: CallHistoryEntry) -> Color {
+        if entry.kind == .siren { return .red }
         if entry.kind == .voiceMessage { return .orange }
         if entry.kind == .dingDong { return Color.accentColor }
         return .secondary

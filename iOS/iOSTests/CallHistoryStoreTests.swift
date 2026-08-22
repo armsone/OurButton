@@ -42,6 +42,14 @@ final class CallHistoryStoreTests: XCTestCase {
         XCTAssertEqual(store.entries.count, 1)
     }
 
+    func testSirenIsKeptInHistory() {
+        let event = CallEvent(kind: .siren, spaceID: spaceID, senderName: "엄마")
+        let store = makeStore()
+        store.recordReceived(event)
+
+        XCTAssertEqual(makeStore().entries.first?.kind, .siren)
+    }
+
     func testAcknowledgementUpdatesOnlySentEntryAndIsIdempotent() {
         let sent = CallEvent(kind: .quietAlert, spaceID: spaceID, senderName: "아빠")
         let received = CallEvent(kind: .quietAlert, spaceID: spaceID, senderName: "엄마")

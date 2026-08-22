@@ -1,12 +1,17 @@
 import SwiftUI
+import UIKit
 
 struct ParentHomeView: View {
     @Environment(AppModel.self) private var model
-    @State private var showVoiceSheet = false
+    @Environment(\.openURL) private var openURL
     @State private var showInviteSheet = false
     @State private var dingDongSent = false
     @State private var quietAlertSent = false
     @State private var isHoldingQuietAlert = false
+    @State private var recorder = VoiceRecorder()
+    @State private var isHoldingVoice = false
+    @State private var suppressVoiceTap = false
+    @State private var voiceSent = false
 
     var body: some View {
         ZStack {
@@ -32,9 +37,15 @@ struct ParentHomeView: View {
                 }
             }
         }
-        .navigationTitle(model.space?.name ?? "버튼")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                HomeNavigationTitle(
+                    title: model.space?.name ?? "버튼",
+                    status: homeStatusText
+                )
+            }
             ToolbarItem(placement: .topBarLeading) {
                 Button {
                     showInviteSheet = true
@@ -51,14 +62,23 @@ struct ParentHomeView: View {
                 }
             }
         }
-        .sheet(isPresented: $showVoiceSheet) {
-            VoiceMessageView()
-        }
         .sheet(isPresented: $showInviteSheet) {
             InviteQRView()
         }
         .sensoryFeedback(.success, trigger: dingDongSent)
         .sensoryFeedback(.success, trigger: quietAlertSent)
+        .sensoryFeedback(.success, trigger: voiceSent)
+        .onChange(of: recorder.state) { _, state in
+            guard case .recorded = state, let data = recorder.recordedData else { return }
+            let didSend = model.sendVoiceMessage(data, to: model.selectedRecipient)
+            recorder.reset()
+            guard didSend else { return }
+            voiceSent = true
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                voiceSent = false
+            }
+        }
     }
 
     private var actionCards: some View {
@@ -66,8 +86,7 @@ struct ParentHomeView: View {
             HomeActionButton(
                 title: "조용히 알림",
                 symbolName: "bell.slash.circle.fill",
-                color: .secondary,
-                cooldownSeconds: model.callCooldownRemainingSeconds
+                color: .secondary
             ) {
                 guard !model.shouldSuppressQuietAlertTap() else { return }
                 if model.sendQuietAlert(to: model.selectedRecipient) {
@@ -77,7 +96,7 @@ struct ParentHomeView: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
-                        guard !isHoldingQuietAlert, !model.isCallCooldownActive else { return }
+                        guard !isHoldingQuietAlert else { return }
                         isHoldingQuietAlert = true
                         model.beginQuietAlertHold()
                     }
@@ -86,13 +105,12 @@ struct ParentHomeView: View {
                         model.endQuietAlertHold()
                     }
             )
-            .accessibilityHint("소리 없이 알림 화면만 상대 기기에 보여요")
+            .accessibilityHint("탭하면 소리 없이 알리고, 5초간 누르면 상대 기기에 사이렌을 보내요")
 
             HomeActionButton(
                 title: "띵동 알림",
                 symbolName: "bell.badge.fill",
-                color: .accentColor,
-                cooldownSeconds: model.callCooldownRemainingSeconds
+                color: .accentColor
             ) {
                 if model.sendDingDong(to: model.selectedRecipient) {
                     dingDongSent.toggle()
@@ -101,14 +119,83 @@ struct ParentHomeView: View {
             .accessibilityHint("띵동 소리와 함께 알림 화면을 상대 기기에 보여요")
 
             HomeActionButton(
-                title: "목소리 전달",
-                symbolName: "mic.circle.fill",
-                color: .orange,
-                cooldownSeconds: model.callCooldownRemainingSeconds
+                title: voiceButtonTitle,
+                symbolName: voiceButtonSymbol,
+                color: voiceButtonColor
             ) {
-                showVoiceSheet = true
+                if suppressVoiceTap {
+                    suppressVoiceTap = false
+                } else {
+                    recordAccessibleVoice()
+                }
             }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        guard !isHoldingVoice else { return }
+                        isHoldingVoice = true
+                        suppressVoiceTap = true
+                        voiceSent = false
+                        if case .denied = recorder.state {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                            return
+                        }
+                        recorder.beginPressHold()
+                    }
+                    .onEnded { _ in
+                        isHoldingVoice = false
+                        recorder.endPressHold()
+                    }
+            )
             .accessibilityHint("누르고 있는 동안 최대 15초 녹음해 손을 떼면 전송돼요")
+        }
+    }
+
+    private var voiceButtonTitle: String {
+        if voiceSent { return "전송했어요" }
+        switch recorder.state {
+        case .requestingPermission: return "권한 확인 중…"
+        case .recording: return "녹음 중…"
+        case .denied: return "마이크 설정 필요"
+        case .idle, .recorded: return "목소리 전달"
+        }
+    }
+
+    private var homeStatusText: String? {
+        if case .recording = recorder.state { return "녹음 중…" }
+        if model.quietAlertHoldRemainingSeconds > 0 {
+            return "사이렌까지 \(model.quietAlertHoldRemainingSeconds)초"
+        }
+        return nil
+    }
+
+    private var voiceButtonSymbol: String {
+        switch recorder.state {
+        case .recording: return "waveform.circle.fill"
+        case .denied: return "mic.slash.circle.fill"
+        default: return voiceSent ? "checkmark.circle.fill" : "mic.circle.fill"
+        }
+    }
+
+    private var voiceButtonColor: Color {
+        if voiceSent { return .green }
+        switch recorder.state {
+        case .recording: return .red
+        case .denied: return .gray
+        default: return .orange
+        }
+    }
+
+    private func recordAccessibleVoice() {
+        if case .denied = recorder.state {
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            return
+        }
+        voiceSent = false
+        recorder.beginPressHold()
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            recorder.endPressHold()
         }
     }
 
