@@ -9,7 +9,7 @@ struct SetupWelcomeView: View {
                     VStack(spacing: 12) {
                         Image(systemName: "bell.and.waves.left.and.right.fill")
                             .font(.system(size: 56))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(BKStyle.dingDong)
                         Text("버튼")
                             .font(.largeTitle.bold())
                         Text("멀리 있는 가족을 부드럽게 부르는\n우리 집 초인종이에요.")
@@ -34,7 +34,7 @@ struct SetupWelcomeView: View {
                 }
             }
         }
-        .navigationTitle("시작하기")
+        .bkNavigationTitle("시작하기", symbolName: "sparkles")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -42,7 +42,7 @@ struct SetupWelcomeView: View {
         HStack(spacing: 16) {
             Image(systemName: symbol)
                 .font(.system(size: 30))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(BKStyle.accent)
                 .frame(width: 44)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
@@ -58,7 +58,6 @@ struct SetupWelcomeView: View {
                 .foregroundStyle(.tertiary)
         }
         .padding(20)
-        .background(.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
+        .bkEnamelCard(cornerRadius: 20)
     }
 }

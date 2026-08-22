@@ -16,17 +16,23 @@ struct CreateSpaceView: View {
             AdaptiveContainer {
                 VStack(spacing: 24) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("가족 공간 이름")
+                        Label("가족 공간 이름", systemImage: "house.fill")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(BKStyle.charcoal)
                         TextField("예: 우리 가족", text: $spaceName)
                             .textFieldStyle(.roundedBorder)
                     }
+                    .padding(16)
+                    .bkEnamelCard(cornerRadius: 16)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("내 이름 (호출할 때 표시돼요)")
+                        Label("내 이름 (호출할 때 표시돼요)", systemImage: "person.fill")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(BKStyle.charcoal)
                         TextField("예: 엄마", text: $memberName)
                             .textFieldStyle(.roundedBorder)
                     }
+                    .padding(16)
+                    .bkEnamelCard(cornerRadius: 16)
                     Button {
                         model.createSpace(named: spaceName, memberName: memberName)
                     } label: {
@@ -52,7 +58,7 @@ struct CreateSpaceView: View {
                 .padding(.top, 20)
             }
         }
-        .navigationTitle("새 가족 공간")
+        .bkNavigationTitle("새 가족 공간", symbolName: "house.fill")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

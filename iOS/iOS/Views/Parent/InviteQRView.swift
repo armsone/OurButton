@@ -25,8 +25,7 @@ struct InviteQRView: View {
                                 .scaledToFit()
                                 .frame(maxWidth: 280)
                                 .padding(20)
-                                .background(.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                                .shadow(color: .black.opacity(0.08), radius: 12, y: 5)
+                                .bkEnamelCard(cornerRadius: 24)
                                 .accessibilityLabel("가족 공간 초대 QR 코드")
                         }
 
@@ -46,7 +45,7 @@ struct InviteQRView: View {
                 .padding(24)
                 .frame(maxWidth: 560)
             }
-            .navigationTitle("가족 초대")
+            .bkNavigationTitle("가족 초대", symbolName: "qrcode")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

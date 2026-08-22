@@ -19,13 +19,13 @@ struct ParentHomeView: View {
             CalmBackground()
             AdaptiveContainer {
                 VStack(spacing: 18) {
-                    actionCards
                     FamilyPresenceList(
                         members: model.membersInCurrentSpace,
                         selectedIDs: model.selectedTargetIDs,
                         status: model.transportStatus,
                         onSelect: model.toggleRecipient
                     )
+                    actionCards
                     if let activity = model.lastCallActivity {
                         CallActivityBanner(activity: activity, dismiss: model.clearCallActivity)
                     }
@@ -95,7 +95,7 @@ struct ParentHomeView: View {
             HomeActionButton(
                 title: "톡톡",
                 symbolName: "hand.tap.fill",
-                color: .secondary
+                color: BKStyle.quiet
             ) {
                 guard !model.shouldSuppressQuietAlertTap() else { return }
                 if model.sendQuietAlert(to: model.selectedRecipients) {
@@ -119,7 +119,7 @@ struct ParentHomeView: View {
             HomeActionButton(
                 title: "띵동",
                 symbolName: "bell.badge.fill",
-                color: .accentColor
+                color: BKStyle.dingDong
             ) {
                 if model.sendDingDong(to: model.selectedRecipients) {
                     dingDongSent.toggle()
@@ -187,11 +187,11 @@ struct ParentHomeView: View {
     }
 
     private var voiceButtonColor: Color {
-        if voiceSent { return .green }
+        if voiceSent { return BKStyle.quiet }
         switch recorder.state {
-        case .recording: return .red
+        case .recording: return BKStyle.signatureRed
         case .denied: return .gray
-        default: return .orange
+        default: return BKStyle.voice
         }
     }
 
@@ -231,13 +231,16 @@ struct HomeActionButton: View {
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
-                VStack(spacing: 10) {
+                VStack(spacing: 5) {
                     Image(systemName: symbolName)
-                        .font(.system(size: 32, weight: .semibold))
-                        .foregroundStyle(color)
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .background(color, in: Circle())
+                        .shadow(color: color.opacity(0.28), radius: 5, y: 3)
                     Text(title)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(BKStyle.charcoal)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
@@ -255,13 +258,9 @@ struct HomeActionButton: View {
             }
             .frame(maxWidth: .infinity)
             .aspectRatio(1, contentMode: .fit)
-            .background(.background, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(color.opacity(0.25), lineWidth: 1)
-            )
+            .bkActionButton(color: color)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BKPressableButtonStyle())
         .disabled(cooldownSeconds > 0)
         .opacity(cooldownSeconds > 0 ? 0.58 : 1)
         .accessibilityValue(cooldownSeconds > 0 ? "\(cooldownSeconds)초 후 사용 가능" : "사용 가능")

@@ -38,7 +38,7 @@ struct VoiceMessageView: View {
                 .padding(24)
                 .frame(maxWidth: 560)
             }
-            .navigationTitle("음성")
+            .bkNavigationTitle("음성", symbolName: "mic.fill")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -112,9 +112,9 @@ struct VoiceMessageView: View {
 
     private var recordColor: Color {
         if model.isCallCooldownActive { return .gray }
-        if case .recording = recorder.state { return .red }
+        if case .recording = recorder.state { return BKStyle.signatureRed }
         if case .denied = recorder.state { return .gray }
-        return .accentColor
+        return BKStyle.voice
     }
 
     private var isRecordPulsing: Bool {

@@ -1,18 +1,142 @@
 import SwiftUI
 
+enum BKStyle {
+    static let canvasTop = Color(red: 0.99, green: 0.97, blue: 0.93)
+    static let canvasBottom = Color(red: 0.95, green: 0.92, blue: 0.87)
+    static let charcoal = Color(red: 0.19, green: 0.18, blue: 0.17)
+    static let secondary = Color(red: 0.43, green: 0.40, blue: 0.36)
+    static let chrome = Color(red: 0.72, green: 0.70, blue: 0.67)
+    static let signatureRed = Color(red: 0.894, green: 0.118, blue: 0.145)
+    static let quiet = Color(red: 0.19, green: 0.66, blue: 0.56)
+    static let dingDong = Color(red: 0.94, green: 0.65, blue: 0.16)
+    static let voice = Color(red: 0.85, green: 0.40, blue: 0.51)
+    static let accent = Color(red: 0.32, green: 0.43, blue: 0.50)
+}
+
+private struct BKEnamelCard: ViewModifier {
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                LinearGradient(
+                    colors: [.white, Color(red: 0.985, green: 0.975, blue: 0.955)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(BKStyle.accent.opacity(0.38), lineWidth: 1.5)
+            }
+            .shadow(color: BKStyle.charcoal.opacity(0.14), radius: 13, y: 7)
+            .shadow(color: .white.opacity(0.9), radius: 1, y: -1)
+    }
+}
+
+private struct BKActionButtonSurface: ViewModifier {
+    let color: Color
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                LinearGradient(
+                    colors: [color.opacity(0.20), .white, color.opacity(0.10)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(color.opacity(0.62), lineWidth: 2)
+            }
+            .overlay(alignment: .top) {
+                Capsule()
+                    .fill(.white.opacity(0.94))
+                    .frame(width: 46, height: 4)
+                    .padding(.top, 7)
+                    .accessibilityHidden(true)
+            }
+            .shadow(color: color.opacity(0.20), radius: 12, y: 7)
+            .shadow(color: BKStyle.charcoal.opacity(0.10), radius: 3, y: 2)
+    }
+}
+
+struct BKPressableButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.965 : 1)
+            .offset(y: configuration.isPressed ? 2 : 0)
+            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    func bkEnamelCard(cornerRadius: CGFloat = 18) -> some View {
+        modifier(BKEnamelCard(cornerRadius: cornerRadius))
+    }
+
+    func bkActionButton(color: Color) -> some View {
+        modifier(BKActionButtonSurface(color: color))
+    }
+
+    func bkNavigationTitle(_ title: String, symbolName: String) -> some View {
+        navigationTitle("")
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 7) {
+                        BKTitleIcon(symbolName: symbolName)
+                        Text(title)
+                            .font(.headline)
+                            .foregroundStyle(BKStyle.charcoal)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+    }
+}
+
+struct BKTitleIcon: View {
+    let symbolName: String
+    var tint = BKStyle.accent
+
+    var body: some View {
+        Image(systemName: symbolName)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: 26, height: 26)
+            .background(
+                LinearGradient(colors: [.white, BKStyle.canvasTop], startPoint: .top, endPoint: .bottom),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(BKStyle.chrome.opacity(0.7), lineWidth: 1)
+            }
+            .shadow(color: BKStyle.charcoal.opacity(0.08), radius: 3, y: 1)
+            .accessibilityHidden(true)
+    }
+}
+
 struct HomeNavigationTitle: View {
     let title: String
     let status: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(title)
-                .font(.headline)
-                .lineLimit(1)
+            HStack(spacing: 7) {
+                BKTitleIcon(symbolName: "bell.fill", tint: BKStyle.dingDong)
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(BKStyle.charcoal)
+                    .lineLimit(1)
+            }
             Text(status ?? " ")
                 .font(.caption2.weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(.red)
+                .foregroundStyle(BKStyle.signatureRed)
                 .frame(height: 14)
                 .accessibilityHidden(status == nil)
         }
@@ -20,11 +144,11 @@ struct HomeNavigationTitle: View {
     }
 }
 
-/// 은은한 그러데이션 배경. 모든 화면에 공통으로 깔린다.
+/// 밝은 아이보리 위에 은은한 온기를 더한 병기 스타일 공용 배경.
 struct CalmBackground: View {
     var body: some View {
         LinearGradient(
-            colors: [Color(.systemGroupedBackground), Color.accentColor.opacity(0.08)],
+            colors: [BKStyle.canvasTop, .white, BKStyle.canvasBottom],
             startPoint: .top, endPoint: .bottom
         )
         .ignoresSafeArea()
@@ -41,6 +165,7 @@ struct AdaptiveContainer<Content: View>: View {
                 .frame(maxWidth: 560)
                 .padding(24)
                 .frame(maxWidth: .infinity)
+                .foregroundStyle(BKStyle.charcoal)
         }
     }
 }
@@ -55,7 +180,8 @@ struct TransportStatusBadge: View {
             .foregroundStyle(color)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(color.opacity(0.12), in: Capsule())
+            .background(.white.opacity(0.82), in: Capsule())
+            .overlay(Capsule().strokeBorder(color.opacity(0.28), lineWidth: 1))
     }
 
     private var symbol: String {
@@ -103,12 +229,7 @@ struct BigActionButton: View {
             }
             .frame(maxWidth: .infinity, minHeight: 116)
             .padding(14)
-            .background(.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(color.opacity(0.25), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
+            .bkEnamelCard(cornerRadius: 18)
         }
         .buttonStyle(.plain)
     }
@@ -129,8 +250,10 @@ struct FamilyPresenceList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("우리 공간", systemImage: "person.3.fill")
+                BKTitleIcon(symbolName: "person.3.fill", tint: BKStyle.quiet)
+                Text("우리 공간")
                     .font(.headline)
+                    .foregroundStyle(BKStyle.charcoal)
                 Spacer()
                 CompactTransportStatus(status: status)
                 Text("\(members.count)명")
@@ -145,7 +268,7 @@ struct FamilyPresenceList: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: member.role?.symbolName ?? "iphone")
-                                .foregroundStyle(member.isCurrentDevice ? Color.accentColor : Color.green)
+                                    .foregroundStyle(member.isCurrentDevice ? BKStyle.accent : BKStyle.quiet)
                                 .frame(width: 20)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(member.name)
@@ -162,17 +285,21 @@ struct FamilyPresenceList: View {
                             Spacer(minLength: 2)
                             if selectedIDs.contains(member.id) {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(BKStyle.signatureRed)
                             } else {
                                 Circle()
-                                    .fill(member.isCurrentDevice ? Color.accentColor : Color.green)
+                                    .fill(member.isCurrentDevice ? BKStyle.accent : BKStyle.quiet)
                                     .frame(width: 7, height: 7)
                             }
                         }
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
-                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(BKStyle.canvasTop.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(selectedIDs.contains(member.id) ? BKStyle.signatureRed.opacity(0.55) : BKStyle.chrome.opacity(0.35), lineWidth: 1)
+                        }
                     }
                     .buttonStyle(.plain)
                     .disabled(member.isCurrentDevice)
@@ -185,11 +312,7 @@ struct FamilyPresenceList: View {
                 .foregroundStyle(.secondary)
         }
         .padding(14)
-        .background(.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.secondary.opacity(0.15), lineWidth: 1)
-        )
+        .bkEnamelCard(cornerRadius: 18)
     }
 }
 
@@ -245,7 +368,7 @@ struct CallActivityBanner: View {
             }
         }
         .padding(14)
-        .background(.background, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .bkEnamelCard(cornerRadius: 16)
     }
 }
 
@@ -255,8 +378,12 @@ struct CallHistoryList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("최근 기록", systemImage: "clock.arrow.circlepath")
-                .font(.headline)
+            HStack(spacing: 8) {
+                BKTitleIcon(symbolName: "clock.arrow.circlepath", tint: BKStyle.accent)
+                Text("최근 기록")
+                    .font(.headline)
+                    .foregroundStyle(BKStyle.charcoal)
+            }
 
             if entries.isEmpty {
                 Text("아직 호출 기록이 없어요.")
@@ -273,11 +400,7 @@ struct CallHistoryList: View {
             }
         }
         .padding(14)
-        .background(.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.secondary.opacity(0.15), lineWidth: 1)
-        )
+        .bkEnamelCard(cornerRadius: 18)
     }
 
     private func historyRow(_ entry: CallHistoryEntry) -> some View {
@@ -320,7 +443,7 @@ struct CallHistoryList: View {
                     .font(.caption.monospacedDigit().weight(.bold))
                     .foregroundStyle(Color.white)
                     .frame(minWidth: 24, minHeight: 24)
-                    .background(Color.accentColor, in: Capsule())
+                    .background(BKStyle.accent, in: Capsule())
                     .accessibilityLabel("확인하지 않은 사람 \(entry.pendingRecipientCount)명")
             }
         }

@@ -27,7 +27,7 @@ struct JoinSpaceView: View {
                 .padding(.top, 12)
             }
         }
-        .navigationTitle("초대로 참여")
+        .bkNavigationTitle("초대로 참여", symbolName: "qrcode.viewfinder")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -54,11 +54,11 @@ struct JoinSpaceView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(24)
-            .background(.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .bkEnamelCard(cornerRadius: 20)
         }
 
         VStack(alignment: .leading, spacing: 8) {
-            Text("초대 링크 직접 입력")
+            Label("초대 링크 직접 입력", systemImage: "link")
                 .font(.subheadline.weight(.semibold))
             TextField("buttonapp://invite/v1?...", text: $manualCode)
                 .textFieldStyle(.roundedBorder)
@@ -70,6 +70,8 @@ struct JoinSpaceView: View {
             .buttonStyle(.bordered)
             .disabled(manualCode.trimmingCharacters(in: .whitespaces).isEmpty)
         }
+        .padding(16)
+        .bkEnamelCard(cornerRadius: 16)
 
         if let parseError {
             Label(parseError, systemImage: "exclamationmark.triangle")
@@ -90,14 +92,16 @@ struct JoinSpaceView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(24)
-        .background(.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .bkEnamelCard(cornerRadius: 20)
 
         VStack(alignment: .leading, spacing: 8) {
-            Text("내 이름 (호출할 때 표시돼요)")
+            Label("내 이름 (호출할 때 표시돼요)", systemImage: "person.fill")
                 .font(.subheadline.weight(.semibold))
             TextField("예: 첫째", text: $memberName)
                 .textFieldStyle(.roundedBorder)
         }
+        .padding(16)
+        .bkEnamelCard(cornerRadius: 16)
 
         Button {
             model.join(invite: invite, memberName: memberName)

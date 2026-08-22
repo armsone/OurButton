@@ -11,13 +11,13 @@ struct ChildHomeView: View {
             CalmBackground()
             AdaptiveContainer {
                 VStack(spacing: 18) {
-                    actionCards
                     FamilyPresenceList(
                         members: model.membersInCurrentSpace,
                         selectedIDs: model.selectedTargetIDs,
                         status: model.transportStatus,
                         onSelect: model.toggleRecipient
                     )
+                    actionCards
 
                     if let activity = model.lastCallActivity {
                         CallActivityBanner(activity: activity, dismiss: model.clearCallActivity)
@@ -68,7 +68,7 @@ struct ChildHomeView: View {
             HomeActionButton(
                 title: "톡톡",
                 symbolName: "hand.tap.fill",
-                color: .secondary,
+                color: BKStyle.quiet,
                 cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
                 guard !model.shouldSuppressQuietAlertTap() else { return }
@@ -93,7 +93,7 @@ struct ChildHomeView: View {
             HomeActionButton(
                 title: "띵동",
                 symbolName: "bell.badge.fill",
-                color: .accentColor,
+                color: BKStyle.dingDong,
                 cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
                 if model.sendDingDong(to: model.selectedRecipients) {
@@ -105,7 +105,7 @@ struct ChildHomeView: View {
             HomeActionButton(
                 title: "음성",
                 symbolName: "mic.circle.fill",
-                color: .orange,
+                color: BKStyle.voice,
                 cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
                 guard !model.isCallCooldownActive else { return }

@@ -66,10 +66,10 @@ struct IncomingCallView: View {
 
     private var iconColor: Color {
         switch event.kind {
-        case .voiceMessage: return .orange
-        case .quietAlert: return .secondary
-        case .siren: return .red
-        case .dingDong, .acknowledge, .presence: return .accentColor
+        case .voiceMessage: return BKStyle.voice
+        case .quietAlert: return BKStyle.quiet
+        case .siren: return BKStyle.signatureRed
+        case .dingDong, .acknowledge, .presence: return BKStyle.dingDong
         }
     }
 }

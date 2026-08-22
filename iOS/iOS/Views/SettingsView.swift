@@ -10,7 +10,7 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var model = model
         Form {
-            Section("가족 공간") {
+            Section {
                 if let space = model.space {
                     LabeledContent("이름", value: space.name)
                     LabeledContent("역할", value: model.role?.title ?? "-")
@@ -46,6 +46,8 @@ struct SettingsView: View {
                 Button("공간 나가기", role: .destructive) {
                     showLeaveConfirmation = true
                 }
+            } header: {
+                Label("가족 공간", systemImage: "person.3.fill")
             }
 
             Section {
@@ -74,7 +76,7 @@ struct SettingsView: View {
                     }
                 }
             } header: {
-                Text("근거리 연결 (Wi-Fi + Bluetooth)")
+                Label("근거리 연결 (Wi-Fi + Bluetooth)", systemImage: "antenna.radiowaves.left.and.right")
             } footer: {
                 Text("같은 공간에서는 Wi-Fi와 백그라운드 Bluetooth를 함께 사용해요. 앱을 강제로 종료하면 iOS가 Bluetooth 수신을 다시 시작하지 않으므로 앱을 한 번 열어 주세요. 데모 모드에서는 상대 기기 없이 호출이 이 기기로 되돌아와요.")
             }
@@ -97,12 +99,14 @@ struct SettingsView: View {
                         .foregroundStyle(model.backendConfiguration.isConfigured ? Color.secondary : Color.orange)
                 }
             } header: {
-                Text("원격 호출")
+                Label("원격 호출", systemImage: "network")
             } footer: {
                 Text("NAS 버튼 서버와 APNs가 연결되면 앱이 화면에 없거나 멀리 있어도 호출 알림을 받아요. 음성은 iOS가 앱을 실행할 수 있는 상태에서 바로 재생돼요.")
             }
         }
-        .navigationTitle("설정")
+        .scrollContentBackground(.hidden)
+        .background(CalmBackground())
+        .bkNavigationTitle("설정", symbolName: "gearshape.fill")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await refreshNotificationAuthorization()
