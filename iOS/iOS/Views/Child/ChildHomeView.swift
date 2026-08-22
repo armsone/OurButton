@@ -103,7 +103,7 @@ struct ChildHomeView: View {
             .accessibilityHint("띵동 소리와 함께 부모와 가족에게 호출을 보내요")
 
             HomeActionButton(
-                title: "소리",
+                title: "음성",
                 symbolName: "mic.circle.fill",
                 color: .orange,
                 cooldownSeconds: model.callCooldownRemainingSeconds
@@ -111,7 +111,7 @@ struct ChildHomeView: View {
                 guard !model.isCallCooldownActive else { return }
                 model.isWidgetVoiceComposerPresented = true
             }
-            .accessibilityHint("녹음한 소리를 보낼지 확인한 뒤 가족에게 보내요")
+            .accessibilityHint("녹음한 음성을 보낼지 확인한 뒤 가족에게 보내요")
         }
     }
 }

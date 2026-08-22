@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// "소리": 버튼을 누르고 있는 동안만 녹음하고(최대 15초), 확인 후 전송한다.
+/// "음성": 버튼을 누르고 있는 동안만 녹음하고(최대 15초), 확인 후 전송한다.
 /// 실시간 통화(VoIP)가 아니라 녹음 후 전송 방식임을 UI에 그대로 드러낸다.
 struct VoiceMessageView: View {
     @Environment(AppModel.self) private var model
@@ -38,7 +38,7 @@ struct VoiceMessageView: View {
                 .padding(24)
                 .frame(maxWidth: 560)
             }
-            .navigationTitle("소리")
+            .navigationTitle("음성")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -50,7 +50,7 @@ struct VoiceMessageView: View {
             }
         }
         .confirmationDialog(
-            "소리를 보낼까요?",
+            "음성을 보낼까요?",
             isPresented: Binding(
                 get: { pendingVoiceData != nil },
                 set: { if !$0 { pendingVoiceData = nil } }
@@ -60,8 +60,8 @@ struct VoiceMessageView: View {
             Button("보내기") { sendPendingVoice() }
             Button("취소", role: .cancel) { pendingVoiceData = nil }
         } message: {
-            Text(model.selectedRecipient.map { "\($0.name)에게 녹음한 소리를 보내요." }
-                 ?? "모두에게 녹음한 소리를 보내요.")
+            Text(model.selectedRecipient.map { "\($0.name)에게 녹음한 음성을 보내요." }
+                 ?? "모두에게 녹음한 음성을 보내요.")
         }
         .onChange(of: recorder.state) { _, newState in
             guard case .recorded = newState, let data = recorder.recordedData else { return }
@@ -79,7 +79,7 @@ struct VoiceMessageView: View {
 
     private var recordingControl: some View {
         recordCircle
-            .accessibilityLabel("소리 버튼")
+            .accessibilityLabel("음성 버튼")
             .accessibilityHint("누르고 있는 동안 최대 15초 녹음하고, 손을 떼면 보낼지 확인해요")
             .accessibilityAddTraits(.isButton)
             .gesture(

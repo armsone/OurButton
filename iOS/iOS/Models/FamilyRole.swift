@@ -16,8 +16,8 @@ enum FamilyRole: String, Codable, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .parent: return "소리와 호출을 주고받아요"
-        case .child: return "소리와 호출을 주고받아요"
+        case .parent: return "음성과 호출을 주고받아요"
+        case .child: return "음성과 호출을 주고받아요"
         }
     }
 

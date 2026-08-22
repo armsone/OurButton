@@ -70,7 +70,7 @@ struct ParentHomeView: View {
         .sensoryFeedback(.success, trigger: quietAlertSent)
         .sensoryFeedback(.success, trigger: voiceSent)
         .confirmationDialog(
-            "소리를 보낼까요?",
+            "음성을 보낼까요?",
             isPresented: Binding(
                 get: { pendingVoiceData != nil },
                 set: { if !$0 { pendingVoiceData = nil } }
@@ -80,8 +80,8 @@ struct ParentHomeView: View {
             Button("보내기") { sendPendingVoice() }
             Button("취소", role: .cancel) { pendingVoiceData = nil }
         } message: {
-            Text(model.selectedRecipient.map { "\($0.name)에게 녹음한 소리를 보내요." }
-                 ?? "모두에게 녹음한 소리를 보내요.")
+            Text(model.selectedRecipient.map { "\($0.name)에게 녹음한 음성을 보내요." }
+                 ?? "모두에게 녹음한 음성을 보내요.")
         }
         .onChange(of: recorder.state) { _, state in
             guard case .recorded = state, let data = recorder.recordedData else { return }
@@ -166,7 +166,7 @@ struct ParentHomeView: View {
         case .requestingPermission: return "권한 확인 중…"
         case .recording: return "녹음 중…"
         case .denied: return "마이크 설정 필요"
-        case .idle, .recorded: return "소리"
+        case .idle, .recorded: return "음성"
         }
     }
 
@@ -231,18 +231,17 @@ struct HomeActionButton: View {
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
-                VStack(spacing: 7) {
+                VStack(spacing: 10) {
                     Image(systemName: symbolName)
-                        .font(.system(size: 25, weight: .semibold))
+                        .font(.system(size: 32, weight: .semibold))
                         .foregroundStyle(color)
                     Text(title)
-                        .font(.caption.weight(.semibold))
+                        .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
-                .frame(maxWidth: .infinity)
-                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if cooldownSeconds > 0 {
                     Text("\(cooldownSeconds)초")
@@ -254,7 +253,8 @@ struct HomeActionButton: View {
                         .padding(6)
                 }
             }
-            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity)
+            .aspectRatio(1, contentMode: .fit)
             .background(.background, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)

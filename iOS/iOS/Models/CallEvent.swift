@@ -18,14 +18,14 @@ struct CallEvent: Codable, Equatable, Identifiable {
             case .quietAlert: return "톡톡"
             case .siren: return "사이렌 호출"
             case .dingDong: return "띵동"
-            case .voiceMessage: return "소리"
+            case .voiceMessage: return "음성"
             case .acknowledge: return "확인"
             case .presence: return "연결 확인"
             }
         }
 
         var arrivalTitle: String {
-            "\(title)\(self == .voiceMessage ? "가" : "이")"
+            "\(title)이"
         }
     }
 

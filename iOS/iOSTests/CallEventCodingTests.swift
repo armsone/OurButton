@@ -53,7 +53,7 @@ final class CallEventCodingTests: XCTestCase {
         XCTAssertNotEqual(CallEvent.Kind.quietAlert.title, CallEvent.Kind.dingDong.title)
         XCTAssertEqual(CallEvent.Kind.quietAlert.arrivalTitle, "톡톡이")
         XCTAssertEqual(CallEvent.Kind.dingDong.arrivalTitle, "띵동이")
-        XCTAssertEqual(CallEvent.Kind.voiceMessage.arrivalTitle, "소리가")
+        XCTAssertEqual(CallEvent.Kind.voiceMessage.arrivalTitle, "음성이")
     }
 
     func testVoiceMessageRoundTrip() throws {
