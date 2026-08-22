@@ -66,8 +66,8 @@ struct ChildHomeView: View {
     private var actionCards: some View {
         HStack(spacing: 8) {
             HomeActionButton(
-                title: "조용히 알림",
-                symbolName: "bell.slash.circle.fill",
+                title: "톡톡",
+                symbolName: "hand.tap.fill",
                 color: .secondary,
                 cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
@@ -91,7 +91,7 @@ struct ChildHomeView: View {
             .accessibilityHint("탭하면 소리 없이 알리고, 5초간 누르면 부모와 가족 기기에 사이렌을 보내요")
 
             HomeActionButton(
-                title: "띵동 알림",
+                title: "띵동",
                 symbolName: "bell.badge.fill",
                 color: .accentColor,
                 cooldownSeconds: model.callCooldownRemainingSeconds
@@ -101,6 +101,17 @@ struct ChildHomeView: View {
                 }
             }
             .accessibilityHint("띵동 소리와 함께 부모와 가족에게 호출을 보내요")
+
+            HomeActionButton(
+                title: "소리",
+                symbolName: "mic.circle.fill",
+                color: .orange,
+                cooldownSeconds: model.callCooldownRemainingSeconds
+            ) {
+                guard !model.isCallCooldownActive else { return }
+                model.isWidgetVoiceComposerPresented = true
+            }
+            .accessibilityHint("녹음한 소리를 보낼지 확인한 뒤 가족에게 보내요")
         }
     }
 }

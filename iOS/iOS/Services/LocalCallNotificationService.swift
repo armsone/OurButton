@@ -25,10 +25,10 @@ final class LocalCallNotificationService {
         content.title = "버튼"
         content.subtitle = switch event.kind {
         case .siren: "사이렌 알림"
-        case .dingDong: "띵동 알림"
-        default: "조용히 알림"
+        case .dingDong: "띵동"
+        default: "톡톡"
         }
-        content.body = "\(event.senderName)님이 불렀어요."
+        content.body = "\(event.senderName)의 호출이 왔어요."
         content.threadIdentifier = "family-call-\(event.spaceID.uuidString)"
         content.sound = switch event.kind {
         case .siren: UNNotificationSound(named: Self.sirenSoundName)

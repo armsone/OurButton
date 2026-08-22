@@ -12,6 +12,7 @@ struct ParentHomeView: View {
     @State private var isHoldingVoice = false
     @State private var suppressVoiceTap = false
     @State private var voiceSent = false
+    @State private var pendingVoiceData: Data?
 
     var body: some View {
         ZStack {
@@ -68,24 +69,32 @@ struct ParentHomeView: View {
         .sensoryFeedback(.success, trigger: dingDongSent)
         .sensoryFeedback(.success, trigger: quietAlertSent)
         .sensoryFeedback(.success, trigger: voiceSent)
+        .confirmationDialog(
+            "소리를 보낼까요?",
+            isPresented: Binding(
+                get: { pendingVoiceData != nil },
+                set: { if !$0 { pendingVoiceData = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("보내기") { sendPendingVoice() }
+            Button("취소", role: .cancel) { pendingVoiceData = nil }
+        } message: {
+            Text(model.selectedRecipient.map { "\($0.name)에게 녹음한 소리를 보내요." }
+                 ?? "모두에게 녹음한 소리를 보내요.")
+        }
         .onChange(of: recorder.state) { _, state in
             guard case .recorded = state, let data = recorder.recordedData else { return }
-            let didSend = model.sendVoiceMessage(data, to: model.selectedRecipient)
+            pendingVoiceData = data
             recorder.reset()
-            guard didSend else { return }
-            voiceSent = true
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                voiceSent = false
-            }
         }
     }
 
     private var actionCards: some View {
         HStack(spacing: 8) {
             HomeActionButton(
-                title: "조용히 알림",
-                symbolName: "bell.slash.circle.fill",
+                title: "톡톡",
+                symbolName: "hand.tap.fill",
                 color: .secondary
             ) {
                 guard !model.shouldSuppressQuietAlertTap() else { return }
@@ -108,7 +117,7 @@ struct ParentHomeView: View {
             .accessibilityHint("탭하면 소리 없이 알리고, 5초간 누르면 상대 기기에 사이렌을 보내요")
 
             HomeActionButton(
-                title: "띵동 알림",
+                title: "띵동",
                 symbolName: "bell.badge.fill",
                 color: .accentColor
             ) {
@@ -147,7 +156,7 @@ struct ParentHomeView: View {
                         recorder.endPressHold()
                     }
             )
-            .accessibilityHint("누르고 있는 동안 최대 15초 녹음해 손을 떼면 전송돼요")
+            .accessibilityHint("누르고 있는 동안 최대 15초 녹음하고, 손을 떼면 보낼지 확인해요")
         }
     }
 
@@ -157,7 +166,7 @@ struct ParentHomeView: View {
         case .requestingPermission: return "권한 확인 중…"
         case .recording: return "녹음 중…"
         case .denied: return "마이크 설정 필요"
-        case .idle, .recorded: return "목소리 전달"
+        case .idle, .recorded: return "소리"
         }
     }
 
@@ -199,6 +208,17 @@ struct ParentHomeView: View {
         }
     }
 
+    private func sendPendingVoice() {
+        guard let data = pendingVoiceData else { return }
+        pendingVoiceData = nil
+        guard model.sendVoiceMessage(data, to: model.selectedRecipient) else { return }
+        voiceSent = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            voiceSent = false
+        }
+    }
+
 }
 
 struct HomeActionButton: View {
@@ -221,7 +241,8 @@ struct HomeActionButton: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
-                .frame(maxWidth: .infinity, minHeight: 78)
+                .frame(maxWidth: .infinity)
+                .aspectRatio(1, contentMode: .fit)
 
                 if cooldownSeconds > 0 {
                     Text("\(cooldownSeconds)초")

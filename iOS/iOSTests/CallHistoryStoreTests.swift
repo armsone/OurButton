@@ -54,14 +54,33 @@ final class CallHistoryStoreTests: XCTestCase {
         let sent = CallEvent(kind: .quietAlert, spaceID: spaceID, senderName: "아빠")
         let received = CallEvent(kind: .quietAlert, spaceID: spaceID, senderName: "엄마")
         let store = makeStore()
-        store.recordSent(sent, targetName: nil)
+        store.recordSent(sent, targetName: nil, intendedRecipientCount: 2)
         store.recordReceived(received)
 
         XCTAssertTrue(store.markAcknowledged(eventID: sent.id, by: "딸"))
         XCTAssertTrue(store.markAcknowledged(eventID: sent.id, by: "딸"))
         XCTAssertFalse(store.markAcknowledged(eventID: received.id, by: "아들"))
         XCTAssertEqual(store.entries.first(where: { $0.id == sent.id })?.acknowledgedBy, ["딸"])
+        XCTAssertEqual(store.entries.first(where: { $0.id == sent.id })?.pendingRecipientCount, 1)
         XCTAssertEqual(store.entries.first(where: { $0.id == received.id })?.acknowledgedBy, [])
+    }
+
+    func testPendingRecipientCountHidesAtZero() throws {
+        let sent = CallEvent(kind: .dingDong, spaceID: spaceID, senderName: "아빠")
+        let store = makeStore()
+        store.recordSent(sent, targetName: "딸", intendedRecipientCount: 1)
+        XCTAssertEqual(try XCTUnwrap(store.entries.first).pendingRecipientCount, 1)
+        XCTAssertTrue(store.markAcknowledged(eventID: sent.id, by: "딸"))
+        XCTAssertEqual(try XCTUnwrap(store.entries.first).pendingRecipientCount, 0)
+    }
+
+    func testDifferentDevicesWithSameNameEachReduceCount() throws {
+        let sent = CallEvent(kind: .quietAlert, spaceID: spaceID, senderName: "아빠")
+        let store = makeStore()
+        store.recordSent(sent, targetName: nil, intendedRecipientCount: 2)
+        XCTAssertTrue(store.markAcknowledged(eventID: sent.id, by: "가족", recipientID: UUID()))
+        XCTAssertTrue(store.markAcknowledged(eventID: sent.id, by: "가족", recipientID: UUID()))
+        XCTAssertEqual(try XCTUnwrap(store.entries.first).pendingRecipientCount, 0)
     }
 
     func testEntryAndVoiceLimitsRemoveOldestDataButKeepMetadata() {
@@ -96,7 +115,7 @@ final class CallHistoryStoreTests: XCTestCase {
         XCTAssertNil(store.voiceData(for: entry))
     }
 
-    private func makeStore(maxEntries: Int = 50, maxVoiceEntries: Int = 10) -> CallHistoryStore {
+    private func makeStore(maxEntries: Int = 20, maxVoiceEntries: Int = 10) -> CallHistoryStore {
         CallHistoryStore(directoryURL: directoryURL,
                          maxEntries: maxEntries,
                          maxVoiceEntries: maxVoiceEntries)

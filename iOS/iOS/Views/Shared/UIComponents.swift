@@ -153,7 +153,7 @@ struct FamilyPresenceList: View {
                                     .lineLimit(1)
                                 Text(member.isCurrentDevice
                                      ? "이 기기 · \(member.role?.title ?? "역할 미정")"
-                                     : "연결됨 · \(member.role?.title ?? "가족")")
+                                     : "전송 가능 · \(member.role?.title ?? "가족")")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -314,6 +314,15 @@ struct CallHistoryList: View {
                 .foregroundStyle(.orange)
                 .accessibilityLabel("\(entry.counterpartName) 음성 다시 듣기")
             }
+
+            if entry.pendingRecipientCount > 0 {
+                Text("\(entry.pendingRecipientCount)")
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .foregroundStyle(Color.white)
+                    .frame(minWidth: 24, minHeight: 24)
+                    .background(Color.accentColor, in: Capsule())
+                    .accessibilityLabel("확인하지 않은 사람 \(entry.pendingRecipientCount)명")
+            }
         }
     }
 
@@ -322,10 +331,11 @@ struct CallHistoryList: View {
         case .sent:
             let destination = entry.counterpartName == "모두"
                 ? "모두에게"
-                : "\(entry.counterpartName)님에게"
-            return "\(destination) \(entry.kind.title)을 보냈어요."
+                : "\(entry.counterpartName)에게"
+            let particle = entry.kind == .voiceMessage ? "를" : "을"
+            return "\(destination) \(entry.kind.title)\(particle) 보냈어요."
         case .received:
-            return "\(entry.counterpartName)님의 \(entry.kind.title)이 왔어요."
+            return "\(entry.counterpartName)의 \(entry.kind.arrivalTitle) 왔어요."
         }
     }
 

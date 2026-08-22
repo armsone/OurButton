@@ -188,7 +188,9 @@ class Store {
       item.spaceID === record.spaceID &&
       item.token !== record.token
     ));
-    const index = this.devices.findIndex((item) => item.token === device.token);
+    const index = this.devices.findIndex((item) =>
+      item.token === device.token && item.spaceID === device.spaceID
+    );
     if (index >= 0) this.devices[index] = record;
     else this.devices.push(record);
     await this.persistDevices();
@@ -200,6 +202,21 @@ class Store {
       item.secretHash === secretHash &&
       item.deviceID !== excludingDeviceID
     );
+  }
+
+  membersForSpace(spaceID, secretHash) {
+    const members = new Map();
+    for (const device of this.forSpace(spaceID, secretHash, null)) {
+      const existing = members.get(device.deviceID);
+      if (!existing || String(existing.updatedAt ?? "") <= String(device.updatedAt ?? "")) {
+        members.set(device.deviceID, device);
+      }
+    }
+    return [...members.values()].map((device) => ({
+      deviceID: device.deviceID,
+      name: device.name,
+      role: device.role,
+    }));
   }
 
   async removeToken(token) {
@@ -322,6 +339,18 @@ export async function createButtonServer(options = {}) {
         return noContent(response);
       }
 
+      const membersMatch = url.pathname.match(/^\/v1\/spaces\/([0-9a-f-]+)\/members$/i);
+      if (request.method === "GET" && membersMatch) {
+        const spaceID = membersMatch[1].toLowerCase();
+        const secret = String(request.headers["x-space-secret"] ?? "");
+        if (!UUID_PATTERN.test(spaceID) || !SECRET_PATTERN.test(secret)) {
+          return json(response, 401, { error: "invalid space credentials" });
+        }
+        const members = store.membersForSpace(spaceID, secretDigest(secret));
+        if (members.length === 0) return json(response, 401, { error: "invalid space credentials" });
+        return json(response, 200, { members });
+      }
+
       const callMatch = url.pathname.match(/^\/v1\/spaces\/([0-9a-f-]+)\/calls$/i);
       if (request.method === "POST" && callMatch) {
         const spaceID = callMatch[1].toLowerCase();
@@ -331,7 +360,7 @@ export async function createButtonServer(options = {}) {
           return json(response, 401, { error: "invalid space credentials" });
         }
         const event = await readJSON(request);
-        if (!validEvent(event, spaceID) || (event.kind === "voiceMessage" && event.senderRole !== "parent")) {
+        if (!validEvent(event, spaceID)) {
           return json(response, 400, { error: "invalid call event" });
         }
         let recipients = store.forSpace(spaceID, digest, String(event.senderID ?? "").toLowerCase());

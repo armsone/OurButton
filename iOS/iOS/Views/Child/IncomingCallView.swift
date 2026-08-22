@@ -17,7 +17,7 @@ struct IncomingCallView: View {
                     .symbolEffect(.bounce, options: .repeat(2), value: event.id)
 
                 VStack(spacing: 8) {
-                    Text("\(event.senderName)님의 \(event.kind.title)")
+                    Text("\(event.senderName)의 \(event.kind.title)")
                         .font(.title2.bold())
                         .multilineTextAlignment(.center)
                     Text(event.sentAt.formatted(date: .omitted, time: .shortened))

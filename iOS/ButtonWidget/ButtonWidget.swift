@@ -85,9 +85,9 @@ private struct ParentWidgetView: View {
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
-            ActionTile(title: "조용히", symbol: "bell.slash.fill", color: .secondary, action: .quiet)
+            ActionTile(title: "톡톡", symbol: "hand.tap.fill", color: .secondary, action: .quiet)
             ActionTile(title: "띵동", symbol: "bell.badge.fill", color: .red, action: .ding)
-            ActionTile(title: "목소리", symbol: "mic.fill", color: .orange, action: .voice)
+            ActionTile(title: "소리", symbol: "mic.fill", color: .orange, action: .voice)
             ActionTile(title: "앱 열기", symbol: "arrow.up.forward.app.fill", color: .blue, action: .open)
         }
         .containerBackground(Color(uiColor: .systemBackground), for: .widget)
@@ -99,10 +99,10 @@ private struct ChildWidgetView: View {
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
-            ActionTile(title: "조용히", symbol: "bell.slash.fill", color: .secondary, action: .quiet)
+            ActionTile(title: "톡톡", symbol: "hand.tap.fill", color: .secondary, action: .quiet)
             ActionTile(title: "띵동", symbol: "bell.badge.fill", color: .red, action: .ding)
+            ActionTile(title: "소리", symbol: "mic.fill", color: .orange, action: .voice)
             ActionTile(title: "앱 열기", symbol: "arrow.up.forward.app.fill", color: .blue, action: .open)
-            RoleTile()
         }
         .containerBackground(Color(uiColor: .systemBackground), for: .widget)
     }
@@ -130,7 +130,7 @@ struct ChildButtonWidget: Widget {
             ChildWidgetView(entry: entry)
         }
         .configurationDisplayName("자녀 버튼")
-        .description("목소리 없이 가족에게 바로 호출해요.")
+        .description("소리와 호출을 가족에게 바로 보내요.")
         .supportedFamilies([.systemSmall])
         .contentMarginsDisabled()
     }

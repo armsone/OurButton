@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// "목소리 전달": 버튼을 누르고 있는 동안만 녹음하고(최대 15초), 손을 떼면 자동으로 전송한다.
+/// "소리": 버튼을 누르고 있는 동안만 녹음하고(최대 15초), 확인 후 전송한다.
 /// 실시간 통화(VoIP)가 아니라 녹음 후 전송 방식임을 UI에 그대로 드러낸다.
 struct VoiceMessageView: View {
     @Environment(AppModel.self) private var model
@@ -11,13 +11,14 @@ struct VoiceMessageView: View {
     @State private var recorder = VoiceRecorder()
     @GestureState private var isPressing = false
     @State private var sentPulse = false
+    @State private var pendingVoiceData: Data?
 
     var body: some View {
         NavigationStack {
             ZStack {
                 CalmBackground()
                 VStack(spacing: 28) {
-                    Text("버튼을 누르고 있는 동안 녹음되고,\n손을 떼면 바로 전송돼요.")
+                    Text("버튼을 누르고 있는 동안 녹음되고,\n손을 떼면 보낼지 확인해요.")
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -37,7 +38,7 @@ struct VoiceMessageView: View {
                 .padding(24)
                 .frame(maxWidth: 560)
             }
-            .navigationTitle("목소리 전달")
+            .navigationTitle("소리")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -48,15 +49,24 @@ struct VoiceMessageView: View {
                 }
             }
         }
+        .confirmationDialog(
+            "소리를 보낼까요?",
+            isPresented: Binding(
+                get: { pendingVoiceData != nil },
+                set: { if !$0 { pendingVoiceData = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("보내기") { sendPendingVoice() }
+            Button("취소", role: .cancel) { pendingVoiceData = nil }
+        } message: {
+            Text(model.selectedRecipient.map { "\($0.name)에게 녹음한 소리를 보내요." }
+                 ?? "모두에게 녹음한 소리를 보내요.")
+        }
         .onChange(of: recorder.state) { _, newState in
             guard case .recorded = newState, let data = recorder.recordedData else { return }
-            let didSend = model.sendVoiceMessage(data, to: model.selectedRecipient)
+            pendingVoiceData = data
             recorder.reset()
-            sentPulse = didSend
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                sentPulse = false
-            }
         }
         .task {
             await recorder.preparePermission()
@@ -69,8 +79,8 @@ struct VoiceMessageView: View {
 
     private var recordingControl: some View {
         recordCircle
-            .accessibilityLabel("목소리 전달 버튼")
-            .accessibilityHint("누르고 있는 동안 최대 15초 녹음하고, 손을 떼면 자동으로 전송돼요")
+            .accessibilityLabel("소리 버튼")
+            .accessibilityHint("누르고 있는 동안 최대 15초 녹음하고, 손을 떼면 보낼지 확인해요")
             .accessibilityAddTraits(.isButton)
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -158,10 +168,20 @@ struct VoiceMessageView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         case .recording:
-            Text("녹음 중… 손을 떼면 전송돼요.")
+            Text("녹음 중… 손을 떼면 보낼지 확인해요.")
                 .font(.footnote)
                 .foregroundStyle(.red)
             }
+        }
+    }
+
+    private func sendPendingVoice() {
+        guard let data = pendingVoiceData else { return }
+        pendingVoiceData = nil
+        sentPulse = model.sendVoiceMessage(data, to: model.selectedRecipient)
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            sentPulse = false
         }
     }
 }

@@ -21,9 +21,11 @@ final class AppModel {
     // MARK: - 영속 상태
     private(set) var space: FamilySpace?
     private(set) var role: FamilyRole?
+    private(set) var roomMemberships: [FamilyRoomMembership] = []
     var displayName: String {
         didSet {
             defaults.set(displayName, forKey: Keys.displayName)
+            updateActiveMembership()
             registerRemoteDeviceIfPossible()
         }
     }
@@ -39,6 +41,7 @@ final class AppModel {
     private(set) var incomingEvent: CallEvent?
     private(set) var lastCallActivity: CallActivity?
     private(set) var nearbyMembers: [NearbyFamilyMember] = []
+    private(set) var remoteMembers: [NearbyFamilyMember] = []
     private(set) var callHistory: [CallHistoryEntry] = []
     private(set) var callCooldownRemainingSeconds = 0
     private(set) var quietAlertHoldRemainingSeconds = 0
@@ -71,6 +74,7 @@ final class AppModel {
     private enum Keys {
         static let space = "familySpace"
         static let role = "familyRole"
+        static let roomMemberships = "familyRoomMemberships"
         static let displayName = "displayName"
         static let demoMode = "demoMode"
         static let deviceID = "deviceID"
@@ -96,7 +100,12 @@ final class AppModel {
             isCurrentDevice: true
         )
         let cutoff = Date.now.addingTimeInterval(-600)
-        return ([own] + nearbyMembers.filter { $0.lastSeen > cutoff })
+        let nearby = nearbyMembers.filter { $0.lastSeen > cutoff }
+        let remoteByID = Dictionary(uniqueKeysWithValues: remoteMembers.map { ($0.id, $0) })
+        let merged = remoteByID.merging(
+            Dictionary(uniqueKeysWithValues: nearby.map { ($0.id, $0) })
+        ) { _, nearby in nearby }
+        return ([own] + merged.values)
             .sorted {
                 if $0.isCurrentDevice != $1.isCurrentDevice { return $0.isCurrentDevice }
                 return $0.name.localizedStandardCompare($1.name) == .orderedAscending
@@ -128,6 +137,23 @@ final class AppModel {
         if let raw = defaults.string(forKey: Keys.role) {
             self.role = FamilyRole(rawValue: raw)
         }
+        if let data = defaults.data(forKey: Keys.roomMemberships),
+           let decoded = try? JSONDecoder().decode([FamilyRoomMembership].self, from: data) {
+            self.roomMemberships = decoded
+            if let activeSpace = self.space,
+               let membership = decoded.first(where: { $0.space.id == activeSpace.id }) {
+                self.space = membership.space
+                self.role = membership.role
+                self.displayName = membership.displayName
+            }
+        } else if let space = self.space {
+            self.roomMemberships = [FamilyRoomMembership(
+                space: space,
+                displayName: self.displayName,
+                role: self.role
+            )]
+            persistMemberships()
+        }
         self.callHistory = historyStore.entries.filter { $0.spaceID == space?.id }
         wireTransport(multipeer)
         wireTransport(bluetooth)
@@ -149,18 +175,17 @@ final class AppModel {
     func createSpace(named name: String, memberName: String) {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let space = FamilySpace(name: String(trimmedName.prefix(QRInvite.maxNameLength)))
-        displayName = normalizedDisplayName(memberName)
-        setSpace(space)
+        setSpace(space, memberName: normalizedDisplayName(memberName))
     }
 
     func join(invite: QRInvite, memberName: String) {
-        displayName = normalizedDisplayName(memberName)
-        setSpace(invite.space)
+        setSpace(invite.space, memberName: normalizedDisplayName(memberName))
     }
 
     func select(role: FamilyRole) {
         self.role = role
         defaults.set(role.rawValue, forKey: Keys.role)
+        updateActiveMembership()
         if role == .parent {
             callCooldownTask?.cancel()
             callCooldown.reset()
@@ -180,7 +205,15 @@ final class AppModel {
         quietAlertHoldRemainingSeconds = 0
         role = nil
         nearbyMembers = []
+        remoteMembers = []
         defaults.removeObject(forKey: Keys.role)
+        updateActiveMembership()
+    }
+
+    func switchRoom(to id: UUID) {
+        guard let membership = roomMemberships.first(where: { $0.id == id }),
+              membership.id != space?.id else { return }
+        activate(membership)
     }
 
     func leaveSpace() {
@@ -193,6 +226,11 @@ final class AppModel {
         callCooldownRemainingSeconds = 0
         dingDongPlayer.stop()
         voiceMessagePlayer.stop()
+        let leavingSpaceID = space?.id
+        if let leavingSpaceID {
+            roomMemberships.removeAll { $0.id == leavingSpaceID }
+            historyStore.clear(spaceID: leavingSpaceID)
+        }
         space = nil
         role = nil
         incomingEvent = nil
@@ -200,25 +238,70 @@ final class AppModel {
         selectedTargetID = nil
         sentCallIDs = [:]
         nearbyMembers = []
-        historyStore.clear()
+        remoteMembers = []
         callHistory = []
         defaults.removeObject(forKey: Keys.space)
         defaults.removeObject(forKey: Keys.role)
         defaults.removeObject(forKey: Keys.pendingVoiceEventID)
-        restartTransport()
+        persistMemberships()
+        if let next = roomMemberships.first {
+            activate(next)
+        } else {
+            restartTransport()
+        }
     }
 
-    private func setSpace(_ space: FamilySpace) {
-        if let currentSpace = self.space, currentSpace.id != space.id {
-            historyStore.clear()
-            callHistory = []
-        }
+    private func setSpace(_ space: FamilySpace, memberName: String) {
         self.space = space
+        self.role = nil
+        self.displayName = memberName
+        let membership = FamilyRoomMembership(space: space, displayName: memberName, role: nil)
+        roomMemberships.removeAll { $0.id == space.id }
+        roomMemberships.append(membership)
+        persistMemberships()
         if let data = try? JSONEncoder().encode(space) {
             defaults.set(data, forKey: Keys.space)
         }
+        defaults.removeObject(forKey: Keys.role)
+        refreshCallHistory()
         restartTransport()
         registerRemoteDeviceIfPossible()
+    }
+
+    private func activate(_ membership: FamilyRoomMembership) {
+        space = membership.space
+        role = membership.role
+        displayName = membership.displayName
+        if let data = try? JSONEncoder().encode(membership.space) {
+            defaults.set(data, forKey: Keys.space)
+        }
+        if let role = membership.role {
+            defaults.set(role.rawValue, forKey: Keys.role)
+        } else {
+            defaults.removeObject(forKey: Keys.role)
+        }
+        selectedTargetID = nil
+        nearbyMembers = []
+        remoteMembers = []
+        refreshCallHistory()
+        restartTransport()
+        registerRemoteDeviceIfPossible()
+    }
+
+    private func updateActiveMembership() {
+        guard let space else { return }
+        let membership = FamilyRoomMembership(space: space, displayName: displayName, role: role)
+        if let index = roomMemberships.firstIndex(where: { $0.id == space.id }) {
+            roomMemberships[index] = membership
+        } else {
+            roomMemberships.append(membership)
+        }
+        persistMemberships()
+    }
+
+    private func persistMemberships() {
+        guard let data = try? JSONEncoder().encode(roomMemberships) else { return }
+        defaults.set(data, forKey: Keys.roomMemberships)
     }
 
     private func normalizedDisplayName(_ name: String) -> String {
@@ -259,11 +342,15 @@ final class AppModel {
         presenceTask?.cancel()
         guard space != nil, role != nil, !isDemoMode else { return }
         sendPresence()
+        refreshRemoteMembers()
         presenceTask = Task { [weak self] in
+            var ticks = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(8))
                 guard !Task.isCancelled, let self else { return }
                 self.sendPresence()
+                ticks += 1
+                if ticks.isMultiple(of: 8) { self.refreshRemoteMembers() }
             }
         }
     }
@@ -319,7 +406,7 @@ final class AppModel {
         quietAlertHoldRemainingSeconds = 0
     }
 
-    /// 길게 눌러 사이렌이 실행된 직후라면 이어지는 탭에서 평소의 조용히 알림 전송을 막는다.
+    /// 길게 눌러 사이렌이 실행된 직후라면 이어지는 탭에서 평소의 톡톡 전송을 막는다.
     func shouldSuppressQuietAlertTap() -> Bool {
         guard quietAlertHoldSirenTriggered else { return false }
         quietAlertHoldSirenTriggered = false
@@ -338,7 +425,6 @@ final class AppModel {
 
     @discardableResult
     func sendVoiceMessage(_ data: Data, to recipient: NearbyFamilyMember? = nil) -> Bool {
-        guard role == .parent else { return false }
         return sendEvent(kind: .voiceMessage, voiceData: data,
                          targetID: recipient?.id, targetName: recipient?.name)
     }
@@ -385,6 +471,7 @@ final class AppModel {
         refreshCallCooldown()
         bluetooth.refreshConnections()
         multipeer.refreshConnections()
+        refreshRemoteMembers()
         Task { [weak self] in
             guard let self else { return }
             for userInfo in await self.localNotifications.deliveredRemoteVoiceUserInfos() {
@@ -418,7 +505,6 @@ final class AppModel {
         case "ding":
             sendDingDong()
         case "voice":
-            guard role == .parent else { return }
             selectedTargetID = nil
             isWidgetVoiceComposerPresented = true
         case "open":
@@ -447,12 +533,16 @@ final class AppModel {
             let now = Date()
             sentCallIDs = sentCallIDs.filter { now.timeIntervalSince($0.value) < 600 }
             sentCallIDs[event.id] = now
-            let destination = targetName.map { "\($0)님에게" } ?? "모두에게"
+            let destination = targetName.map { "\($0)에게" } ?? "모두에게"
             lastCallActivity = CallActivity(
                 kind: .sent,
-                message: "\(destination) \(kind.title)을 보냈어요."
+                message: "\(destination) \(kind.title)\(kind == .voiceMessage ? "를" : "을") 보냈어요."
             )
-            historyStore.recordSent(event, targetName: targetName)
+            let recipientCount = targetID == nil
+                ? membersInCurrentSpace.filter { !$0.isCurrentDevice }.count
+                : 1
+            historyStore.recordSent(event, targetName: targetName,
+                                    intendedRecipientCount: recipientCount)
             refreshCallHistory()
         }
         if isDemoMode {
@@ -590,14 +680,24 @@ final class AppModel {
             }
         case .acknowledge:
             guard let ackFor = event.ackFor else { return }
-            let wasRecorded = historyStore.markAcknowledged(eventID: ackFor, by: event.senderName)
+            let wasRecorded = historyStore.markAcknowledged(
+                eventID: ackFor, by: event.senderName, recipientID: event.senderID
+            )
             if wasRecorded { refreshCallHistory() }
             guard sentCallIDs[ackFor] != nil || wasRecorded else { return }
             lastCallActivity = CallActivity(
                 kind: .acknowledged,
-                message: "\(event.senderName)님이 호출을 확인했어요."
+                message: "\(koreanSubject(event.senderName)) 호출을 확인했어요."
             )
         }
+    }
+
+    private func koreanSubject(_ name: String) -> String {
+        guard let scalar = name.unicodeScalars.last?.value,
+              (0xAC00...0xD7A3).contains(scalar) else {
+            return "\(name)가"
+        }
+        return "\(name)\((scalar - 0xAC00) % 28 == 0 ? "가" : "이")"
     }
 
     private func registerRemoteDeviceIfPossible() {
@@ -606,34 +706,70 @@ final class AppModel {
     }
 
     private func registerRemoteDevice(tokenHex: String) {
-        guard let space, let role, backendConfiguration.isConfigured else { return }
-        let name = displayName.isEmpty ? "가족" : displayName
+        guard backendConfiguration.isConfigured else { return }
         #if DEBUG
         let environment = "sandbox"
         #else
         let environment = "production"
         #endif
+        let memberships = roomMemberships.filter { $0.role != nil }
         let registrationDeviceID = deviceID
         Task { [weak self] in
+            for membership in memberships {
+                guard let role = membership.role else { continue }
+                do {
+                    try await HTTPBackendClient(configuration: self?.backendConfiguration ?? .init(baseURL: nil))
+                        .registerDevice(tokenHex: tokenHex, space: membership.space,
+                                        deviceID: registrationDeviceID,
+                                        name: membership.displayName.isEmpty ? "가족" : membership.displayName,
+                                        role: role, environment: environment)
+                } catch {
+                    // 근거리 호출은 계속 동작해야 하므로 서버 재접속은 다음 활성화 시 다시 시도한다.
+                }
+            }
+        }
+    }
+
+    private func refreshRemoteMembers() {
+        guard let space, role != nil, backendConfiguration.isConfigured, !isDemoMode else { return }
+        Task { [weak self] in
+            guard let self else { return }
             do {
-                try await HTTPBackendClient(configuration: self?.backendConfiguration ?? .init(baseURL: nil))
-                    .registerDevice(tokenHex: tokenHex, space: space, deviceID: registrationDeviceID,
-                                    name: name, role: role, environment: environment)
+                let members = try await HTTPBackendClient(configuration: backendConfiguration)
+                    .fetchMembers(space: space)
+                guard self.space?.id == space.id else { return }
+                let now = Date.now
+                remoteMembers = members.compactMap { member in
+                    guard member.deviceID != self.deviceID else { return nil }
+                    return NearbyFamilyMember(
+                        id: member.deviceID,
+                        name: member.name,
+                        role: member.role,
+                        lastSeen: now,
+                        isCurrentDevice: false
+                    )
+                }
+                if selectedRecipient == nil { selectedTargetID = nil }
             } catch {
-                // 근거리 호출은 계속 동작해야 하므로 서버 재접속은 다음 활성화 시 다시 시도한다.
+                // 근거리 목록은 계속 유지하고 다음 활성화 또는 주기 갱신 때 다시 시도한다.
             }
         }
     }
 
     private func receiveRemoteEvent(_ reference: RemoteCallReference) async -> Bool {
-        guard let space, space.id == reference.spaceID, backendConfiguration.isConfigured else { return false }
+        guard let membership = roomMemberships.first(where: { $0.id == reference.spaceID }),
+              backendConfiguration.isConfigured else { return false }
         let now = Date()
         recentlyReceived = recentlyReceived.filter { now.timeIntervalSince($0.value) < 600 }
         if recentlyReceived[reference.eventID] != nil { return true }
         do {
             let event = try await HTTPBackendClient(configuration: backendConfiguration)
-                .fetchEvent(id: reference.eventID, space: space)
-            handleIncoming(event, receivedRemotely: true)
+                .fetchEvent(id: reference.eventID, space: membership.space)
+            if membership.id == space?.id {
+                handleIncoming(event, receivedRemotely: true)
+            } else {
+                handleInactiveRoomEvent(event)
+            }
             return true
         } catch BackendError.httpError(404) {
             // 이미 처리했거나 보관 시간이 지난 알림을 눌러도 오류창을 띄우지 않는다.
@@ -641,6 +777,21 @@ final class AppModel {
         } catch {
             errorMessage = "원격 호출을 불러오지 못했어요."
             return false
+        }
+    }
+
+    private func handleInactiveRoomEvent(_ event: CallEvent) {
+        let now = Date()
+        recentlyReceived = recentlyReceived.filter { now.timeIntervalSince($0.value) < 600 }
+        guard recentlyReceived[event.id] == nil else { return }
+        remember(event, at: now)
+        guard event.targetID == nil || event.targetID == deviceID else { return }
+        if [.quietAlert, .siren, .dingDong, .voiceMessage].contains(event.kind) {
+            historyStore.recordReceived(event)
+        } else if event.kind == .acknowledge, let ackFor = event.ackFor {
+            _ = historyStore.markAcknowledged(
+                eventID: ackFor, by: event.senderName, recipientID: event.senderID
+            )
         }
     }
 

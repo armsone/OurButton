@@ -38,6 +38,13 @@ protocol BackendClient: Sendable {
                         name: String, role: FamilyRole, environment: String) async throws
     func send(_ event: CallEvent, spaceSecret: String) async throws
     func fetchEvent(id: UUID, space: FamilySpace) async throws -> CallEvent
+    func fetchMembers(space: FamilySpace) async throws -> [RemoteFamilyMember]
+}
+
+struct RemoteFamilyMember: Decodable, Sendable {
+    let deviceID: UUID
+    let name: String
+    let role: FamilyRole
 }
 
 struct HTTPBackendClient: BackendClient {
@@ -85,6 +92,16 @@ struct HTTPBackendClient: BackendClient {
         request.setValue(space.secret, forHTTPHeaderField: "X-Space-Secret")
         let data = try await perform(request)
         return try CallEventCoder.decode(data)
+    }
+
+    func fetchMembers(space: FamilySpace) async throws -> [RemoteFamilyMember] {
+        struct Response: Decodable { let members: [RemoteFamilyMember] }
+        guard let baseURL = configuration.baseURL else { throw BackendError.notConfigured }
+        var request = URLRequest(url: baseURL.appending(
+            path: "v1/spaces/\(space.id.uuidString)/members"
+        ))
+        request.setValue(space.secret, forHTTPHeaderField: "X-Space-Secret")
+        return try JSONDecoder().decode(Response.self, from: await perform(request)).members
     }
 
     private func post(path: String, body: some Encodable) async throws {

@@ -13,17 +13,24 @@ struct CallHistoryEntry: Codable, Equatable, Identifiable {
     let counterpartName: String
     let date: Date
     var acknowledgedBy: [String]
+    var acknowledgementKeys: [String]?
+    var intendedRecipientCount: Int?
     var voiceFileName: String?
 
     var hasReplayableVoice: Bool {
         kind == .voiceMessage && voiceFileName != nil
+    }
+
+    var pendingRecipientCount: Int {
+        guard direction == .sent, let intendedRecipientCount else { return 0 }
+        return max(0, intendedRecipientCount - Set(acknowledgementKeys ?? acknowledgedBy).count)
     }
 }
 
 /// 호출 메타데이터와 짧은 음성을 Application Support에 기기 내부 보관한다.
 /// 같은 호출이 Wi-Fi·Bluetooth·APNs로 중복 도착해도 event id로 한 번만 기록한다.
 final class CallHistoryStore {
-    static let maxEntries = 50
+    static let maxEntries = 20
     static let maxVoiceEntries = 10
 
     private(set) var entries: [CallHistoryEntry]
@@ -58,8 +65,9 @@ final class CallHistoryStore {
         persist()
     }
 
-    func recordSent(_ event: CallEvent, targetName: String?) {
-        record(event, direction: .sent, counterpartName: targetName ?? "모두")
+    func recordSent(_ event: CallEvent, targetName: String?, intendedRecipientCount: Int = 0) {
+        record(event, direction: .sent, counterpartName: targetName ?? "모두",
+               intendedRecipientCount: max(0, intendedRecipientCount))
     }
 
     func recordReceived(_ event: CallEvent) {
@@ -67,14 +75,16 @@ final class CallHistoryStore {
     }
 
     @discardableResult
-    func markAcknowledged(eventID: UUID, by name: String) -> Bool {
+    func markAcknowledged(eventID: UUID, by name: String, recipientID: UUID? = nil) -> Bool {
         guard let index = entries.firstIndex(where: {
             $0.id == eventID && $0.direction == .sent
         }) else { return false }
         let normalizedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = recipientID?.uuidString.lowercased() ?? "name:\(normalizedName)"
         guard !normalizedName.isEmpty,
-              !entries[index].acknowledgedBy.contains(normalizedName) else { return true }
+              !(entries[index].acknowledgementKeys ?? []).contains(key) else { return true }
         entries[index].acknowledgedBy.append(normalizedName)
+        entries[index].acknowledgementKeys = (entries[index].acknowledgementKeys ?? []) + [key]
         persist()
         return true
     }
@@ -90,9 +100,17 @@ final class CallHistoryStore {
         persist()
     }
 
+    func clear(spaceID: UUID) {
+        let removed = entries.filter { $0.spaceID == spaceID }
+        removed.forEach(removeVoiceFile)
+        entries.removeAll { $0.spaceID == spaceID }
+        persist()
+    }
+
     private func record(_ event: CallEvent,
                         direction: CallHistoryEntry.Direction,
-                        counterpartName: String) {
+                        counterpartName: String,
+                        intendedRecipientCount: Int? = nil) {
         guard [.quietAlert, .siren, .dingDong, .voiceMessage].contains(event.kind),
               !entries.contains(where: { $0.id == event.id }) else { return }
 
@@ -113,6 +131,8 @@ final class CallHistoryStore {
             counterpartName: counterpartName,
             date: event.sentAt,
             acknowledgedBy: [],
+            acknowledgementKeys: [],
+            intendedRecipientCount: intendedRecipientCount,
             voiceFileName: voiceFileName
         ), at: 0)
         trimIfNeeded()

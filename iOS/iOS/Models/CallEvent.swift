@@ -4,7 +4,7 @@ import Foundation
 /// 원격(백엔드) 전송 모두 이 JSON 페이로드를 그대로 사용한다.
 struct CallEvent: Codable, Equatable, Identifiable {
     enum Kind: String, Codable {
-        /// 소리 없이 알림 화면만 띄우는 "조용히 알림".
+        /// 소리 없이 알림 화면만 띄우는 "톡톡".
         case quietAlert
         case siren
         case dingDong
@@ -15,13 +15,17 @@ struct CallEvent: Codable, Equatable, Identifiable {
 
         var title: String {
             switch self {
-            case .quietAlert: return "조용한 호출"
+            case .quietAlert: return "톡톡"
             case .siren: return "사이렌 호출"
-            case .dingDong: return "띵동 호출"
-            case .voiceMessage: return "음성 메시지"
+            case .dingDong: return "띵동"
+            case .voiceMessage: return "소리"
             case .acknowledge: return "확인"
             case .presence: return "연결 확인"
             }
+        }
+
+        var arrivalTitle: String {
+            "\(title)\(self == .voiceMessage ? "가" : "이")"
         }
     }
 

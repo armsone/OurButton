@@ -19,3 +19,11 @@ struct FamilySpace: Codable, Equatable, Identifiable {
         (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
     }
 }
+
+/// 이 기기가 저장한 가족 공간별 이름과 역할입니다.
+struct FamilyRoomMembership: Codable, Equatable, Identifiable {
+    var id: UUID { space.id }
+    let space: FamilySpace
+    var displayName: String
+    var role: FamilyRole?
+}

@@ -118,6 +118,43 @@ test("siren call is accepted and pushed to another device", async (context) => {
   assert.equal(pushes[0].payload.aps.sound, "siren.wav");
 });
 
+test("child voice call is accepted and pushed", async (context) => {
+  const pushes = [];
+  const { origin } = await startServer(context, { apns: fakePush(pushes) });
+  assert.equal((await registerDevice(origin, {
+    token: "a".repeat(64),
+    deviceID: "086b7a17-9347-4b3d-b338-22031e236081",
+    environment: "sandbox",
+  })).status, 204);
+
+  const { response } = await sendCall(origin, {
+    kind: "voiceMessage",
+    senderRole: "child",
+    voiceData: Buffer.from("voice").toString("base64"),
+  });
+  assert.equal(response.status, 202);
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].payload.button.kind, "voiceMessage");
+});
+
+test("one push token can stay registered in separate rooms", async (context) => {
+  const { origin, dataDir } = await startServer(context, { apns: fakePush([]) });
+  const token = "a".repeat(64);
+  const deviceID = "086b7a17-9347-4b3d-b338-22031e236081";
+  assert.equal((await registerDevice(origin, { token, deviceID, environment: "sandbox" })).status, 204);
+  assert.equal((await registerDevice(origin, {
+    token, deviceID, environment: "sandbox",
+    spaceID: "f072c0e1-3633-4b2d-bec6-747e4111713d",
+    secret: "abcdef0123456789abcdef0123456789",
+  })).status, 204);
+
+  const devices = JSON.parse(await readFile(path.join(dataDir, "devices.json"), "utf8"));
+  assert.equal(devices.length, 2);
+  assert.deepEqual(new Set(devices.map((device) => device.spaceID)), new Set([
+    SPACE_ID, "f072c0e1-3633-4b2d-bec6-747e4111713d",
+  ]));
+});
+
 test("targeted call pushes only the selected device", async (context) => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "button-target-test-"));
   const pushes = [];
@@ -173,6 +210,57 @@ test("targeted call pushes only the selected device", async (context) => {
   assert.equal(pushes.length, 1);
   assert.equal(pushes[0].device.deviceID, selectedID);
   assert.equal(pushes[0].payload.button.targetID, event.targetID);
+});
+
+test("member directory returns every registered recipient without push credentials", async (context) => {
+  const { origin } = await startServer(context, { apns: fakePush([]) });
+  const members = [
+    ["a".repeat(64), "086b7a17-9347-4b3d-b338-22031e236081", "엄마", "parent"],
+    ["b".repeat(64), "9c8ddbc8-ca99-4d94-9d34-b059833f66b1", "첫째", "child"],
+  ];
+  for (const [token, deviceID, name, role] of members) {
+    const registration = await registerDevice(origin, {
+      token, deviceID, name, role, environment: "sandbox",
+    });
+    assert.equal(registration.status, 204);
+  }
+
+  const response = await fetch(`${origin}/v1/spaces/${SPACE_ID}/members`, {
+    headers: { "x-space-secret": SECRET },
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.members, [
+    { deviceID: members[0][1], name: "엄마", role: "parent" },
+    { deviceID: members[1][1], name: "첫째", role: "child" },
+  ]);
+  assert.equal(JSON.stringify(body).includes(members[0][0]), false);
+  assert.equal(JSON.stringify(body).includes(secretDigest(SECRET)), false);
+});
+
+test("member directory rejects a wrong space secret and deduplicates device records", async (context) => {
+  const { origin } = await startServer(context, { apns: fakePush([]) });
+  const deviceID = "086b7a17-9347-4b3d-b338-22031e236081";
+  let registration = await registerDevice(origin, {
+    token: "a".repeat(64), deviceID, name: "이전 이름", environment: "sandbox",
+  });
+  assert.equal(registration.status, 204);
+  registration = await registerDevice(origin, {
+    token: ANDROID_TOKEN, deviceID, name: "새 이름", platform: "android",
+  });
+  assert.equal(registration.status, 204);
+
+  const unauthorized = await fetch(`${origin}/v1/spaces/${SPACE_ID}/members`, {
+    headers: { "x-space-secret": "f".repeat(32) },
+  });
+  assert.equal(unauthorized.status, 401);
+
+  const response = await fetch(`${origin}/v1/spaces/${SPACE_ID}/members`, {
+    headers: { "x-space-secret": SECRET },
+  });
+  assert.deepEqual(await response.json(), {
+    members: [{ deviceID, name: "새 이름", role: "child" }],
+  });
 });
 
 test("register, send, and fetch a family call", async (context) => {
