@@ -45,7 +45,7 @@ final class AppModel {
     private(set) var callHistory: [CallHistoryEntry] = []
     private(set) var callCooldownRemainingSeconds = 0
     private(set) var quietAlertHoldRemainingSeconds = 0
-    var selectedTargetID: UUID?
+    var selectedTargetIDs: Set<UUID> = []
     var isWidgetVoiceComposerPresented = false
     var errorMessage: String?
 
@@ -112,9 +112,18 @@ final class AppModel {
             }
     }
 
-    var selectedRecipient: NearbyFamilyMember? {
-        guard let selectedTargetID else { return nil }
-        return membersInCurrentSpace.first { $0.id == selectedTargetID && !$0.isCurrentDevice }
+    var selectedRecipients: [NearbyFamilyMember] {
+        membersInCurrentSpace.filter { selectedTargetIDs.contains($0.id) && !$0.isCurrentDevice }
+    }
+
+    var selectedRecipientNames: String? {
+        let names = selectedRecipients.map(\.name)
+        return names.isEmpty ? nil : names.joined(separator: ", ")
+    }
+
+    private func recipientNames(_ recipients: [NearbyFamilyMember]) -> String? {
+        let names = recipients.map(\.name)
+        return names.isEmpty ? nil : names.joined(separator: ", ")
     }
 
     init(defaults: UserDefaults = .standard,
@@ -235,7 +244,7 @@ final class AppModel {
         role = nil
         incomingEvent = nil
         lastCallActivity = nil
-        selectedTargetID = nil
+        selectedTargetIDs = []
         sentCallIDs = [:]
         nearbyMembers = []
         remoteMembers = []
@@ -280,7 +289,7 @@ final class AppModel {
         } else {
             defaults.removeObject(forKey: Keys.role)
         }
-        selectedTargetID = nil
+        selectedTargetIDs = []
         nearbyMembers = []
         remoteMembers = []
         refreshCallHistory()
@@ -378,8 +387,8 @@ final class AppModel {
     }
 
     @discardableResult
-    func sendQuietAlert(to recipient: NearbyFamilyMember? = nil) -> Bool {
-        sendEvent(kind: .quietAlert, targetID: recipient?.id, targetName: recipient?.name)
+    func sendQuietAlert(to recipients: [NearbyFamilyMember] = []) -> Bool {
+        sendEvent(kind: .quietAlert, targetIDs: recipients.map(\.id), targetName: recipientNames(recipients))
     }
 
     func beginQuietAlertHold() {
@@ -396,7 +405,7 @@ final class AppModel {
             guard !Task.isCancelled, let self else { return }
             self.quietAlertHoldRemainingSeconds = 0
             self.quietAlertHoldSirenTriggered = true
-            _ = self.sendSiren(to: self.selectedRecipient)
+            _ = self.sendSiren(to: self.selectedRecipients)
         }
     }
 
@@ -414,19 +423,19 @@ final class AppModel {
     }
 
     @discardableResult
-    func sendDingDong(to recipient: NearbyFamilyMember? = nil) -> Bool {
-        sendEvent(kind: .dingDong, targetID: recipient?.id, targetName: recipient?.name)
+    func sendDingDong(to recipients: [NearbyFamilyMember] = []) -> Bool {
+        sendEvent(kind: .dingDong, targetIDs: recipients.map(\.id), targetName: recipientNames(recipients))
     }
 
     @discardableResult
-    func sendSiren(to recipient: NearbyFamilyMember? = nil) -> Bool {
-        sendEvent(kind: .siren, targetID: recipient?.id, targetName: recipient?.name)
+    func sendSiren(to recipients: [NearbyFamilyMember] = []) -> Bool {
+        sendEvent(kind: .siren, targetIDs: recipients.map(\.id), targetName: recipientNames(recipients))
     }
 
     @discardableResult
-    func sendVoiceMessage(_ data: Data, to recipient: NearbyFamilyMember? = nil) -> Bool {
+    func sendVoiceMessage(_ data: Data, to recipients: [NearbyFamilyMember] = []) -> Bool {
         return sendEvent(kind: .voiceMessage, voiceData: data,
-                         targetID: recipient?.id, targetName: recipient?.name)
+                         targetIDs: recipients.map(\.id), targetName: recipientNames(recipients))
     }
 
     func acknowledge(_ event: CallEvent) {
@@ -454,7 +463,11 @@ final class AppModel {
 
     func toggleRecipient(_ member: NearbyFamilyMember) {
         guard !member.isCurrentDevice else { return }
-        selectedTargetID = selectedTargetID == member.id ? nil : member.id
+        if selectedTargetIDs.contains(member.id) {
+            selectedTargetIDs.remove(member.id)
+        } else {
+            selectedTargetIDs.insert(member.id)
+        }
     }
 
     func applicationDidEnterBackground() {
@@ -505,7 +518,7 @@ final class AppModel {
         case "ding":
             sendDingDong()
         case "voice":
-            selectedTargetID = nil
+            selectedTargetIDs = []
             isWidgetVoiceComposerPresented = true
         case "open":
             break
@@ -517,6 +530,7 @@ final class AppModel {
     @discardableResult
     private func sendEvent(kind: CallEvent.Kind, voiceData: Data? = nil,
                            ackFor: UUID? = nil, targetID: UUID? = nil,
+                           targetIDs: [UUID] = [],
                            targetName: String? = nil, reportErrors: Bool = true) -> Bool {
         guard let space else { return false }
         if role == .child,
@@ -524,10 +538,16 @@ final class AppModel {
            !beginCallCooldownIfAvailable() {
             return false
         }
+        let uniqueTargetIDs = Array(Set(targetIDs))
+        let legacyTargetID = uniqueTargetIDs.count > 1
+            ? UUID(uuidString: "00000000-0000-4000-8000-000000000000")
+            : uniqueTargetIDs.first ?? targetID
         let event = CallEvent(kind: kind, spaceID: space.id,
                               senderName: displayName.isEmpty ? "가족" : displayName,
                               senderID: deviceID, senderRole: role,
-                              targetID: targetID, voiceData: voiceData, ackFor: ackFor)
+                              targetID: legacyTargetID,
+                              targetIDs: uniqueTargetIDs.count > 1 ? uniqueTargetIDs : nil,
+                              voiceData: voiceData, ackFor: ackFor)
         remember(event)
         if [.quietAlert, .siren, .dingDong, .voiceMessage].contains(kind) {
             let now = Date()
@@ -538,9 +558,9 @@ final class AppModel {
                 kind: .sent,
                 message: "\(destination) \(kind.title)\(kind == .voiceMessage ? "를" : "을") 보냈어요."
             )
-            let recipientCount = targetID == nil
+            let recipientCount = uniqueTargetIDs.isEmpty && targetID == nil
                 ? membersInCurrentSpace.filter { !$0.isCurrentDevice }.count
-                : 1
+                : max(uniqueTargetIDs.count, 1)
             historyStore.recordSent(event, targetName: targetName,
                                     intendedRecipientCount: recipientCount)
             refreshCallHistory()
@@ -627,7 +647,7 @@ final class AppModel {
         }
 
         // 대상이 아닌 기기도 징검다리 중계는 하지만 화면·소리·플래시는 실행하지 않는다.
-        if let targetID = event.targetID, targetID != deviceID { return }
+        guard event.isAddressed(to: deviceID) else { return }
 
         if [.quietAlert, .siren, .dingDong, .voiceMessage].contains(event.kind) {
             historyStore.recordReceived(event)
@@ -749,7 +769,7 @@ final class AppModel {
                         isCurrentDevice: false
                     )
                 }
-                if selectedRecipient == nil { selectedTargetID = nil }
+                selectedTargetIDs.formIntersection(remoteMembers.map(\.id) + nearbyMembers.map(\.id))
             } catch {
                 // 근거리 목록은 계속 유지하고 다음 활성화 또는 주기 갱신 때 다시 시도한다.
             }
@@ -785,7 +805,7 @@ final class AppModel {
         recentlyReceived = recentlyReceived.filter { now.timeIntervalSince($0.value) < 600 }
         guard recentlyReceived[event.id] == nil else { return }
         remember(event, at: now)
-        guard event.targetID == nil || event.targetID == deviceID else { return }
+        guard event.isAddressed(to: deviceID) else { return }
         if [.quietAlert, .siren, .dingDong, .voiceMessage].contains(event.kind) {
             historyStore.recordReceived(event)
         } else if event.kind == .acknowledge, let ackFor = event.ackFor {
@@ -834,7 +854,7 @@ final class AppModel {
             ))
         }
         nearbyMembers.removeAll { date.timeIntervalSince($0.lastSeen) > 600 }
-        if selectedRecipient == nil { selectedTargetID = nil }
+        selectedTargetIDs.formIntersection(nearbyMembers.map(\.id) + remoteMembers.map(\.id))
     }
 
     private func scheduleAutomaticDismissal(of event: CallEvent) {

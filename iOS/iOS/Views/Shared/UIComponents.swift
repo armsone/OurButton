@@ -117,7 +117,7 @@ struct BigActionButton: View {
 /// 같은 가족 공간에서 최근 연결된 기기를 보여 주는 간결한 목록.
 struct FamilyPresenceList: View {
     let members: [NearbyFamilyMember]
-    let selectedID: UUID?
+    let selectedIDs: Set<UUID>
     let status: TransportStatus
     let onSelect: (NearbyFamilyMember) -> Void
 
@@ -160,7 +160,7 @@ struct FamilyPresenceList: View {
                                     .minimumScaleFactor(0.75)
                             }
                             Spacer(minLength: 2)
-                            if selectedID == member.id {
+                            if selectedIDs.contains(member.id) {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(Color.accentColor)
                             } else {
@@ -176,11 +176,11 @@ struct FamilyPresenceList: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(member.isCurrentDevice)
-                    .accessibilityHint(member.isCurrentDevice ? "현재 기기" : "이 사람에게만 보내려면 선택하세요")
+                    .accessibilityHint(member.isCurrentDevice ? "현재 기기" : "함께 받을 사람으로 선택하거나 해제하세요")
                 }
             }
 
-            Text(selectedID == nil ? "선택하지 않으면 모두에게 보내요." : "선택한 한 사람에게만 보내요.")
+            Text(selectedIDs.isEmpty ? "선택하지 않으면 모두에게 보내요." : "선택한 사람들에게만 보내요.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

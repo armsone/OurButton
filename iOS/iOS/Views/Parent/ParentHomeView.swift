@@ -22,7 +22,7 @@ struct ParentHomeView: View {
                     actionCards
                     FamilyPresenceList(
                         members: model.membersInCurrentSpace,
-                        selectedID: model.selectedTargetID,
+                        selectedIDs: model.selectedTargetIDs,
                         status: model.transportStatus,
                         onSelect: model.toggleRecipient
                     )
@@ -80,7 +80,7 @@ struct ParentHomeView: View {
             Button("보내기") { sendPendingVoice() }
             Button("취소", role: .cancel) { pendingVoiceData = nil }
         } message: {
-            Text(model.selectedRecipient.map { "\($0.name)에게 녹음한 음성을 보내요." }
+            Text(model.selectedRecipientNames.map { "\($0)에게 녹음한 음성을 보내요." }
                  ?? "모두에게 녹음한 음성을 보내요.")
         }
         .onChange(of: recorder.state) { _, state in
@@ -98,7 +98,7 @@ struct ParentHomeView: View {
                 color: .secondary
             ) {
                 guard !model.shouldSuppressQuietAlertTap() else { return }
-                if model.sendQuietAlert(to: model.selectedRecipient) {
+                if model.sendQuietAlert(to: model.selectedRecipients) {
                     quietAlertSent.toggle()
                 }
             }
@@ -121,7 +121,7 @@ struct ParentHomeView: View {
                 symbolName: "bell.badge.fill",
                 color: .accentColor
             ) {
-                if model.sendDingDong(to: model.selectedRecipient) {
+                if model.sendDingDong(to: model.selectedRecipients) {
                     dingDongSent.toggle()
                 }
             }
@@ -211,7 +211,7 @@ struct ParentHomeView: View {
     private func sendPendingVoice() {
         guard let data = pendingVoiceData else { return }
         pendingVoiceData = nil
-        guard model.sendVoiceMessage(data, to: model.selectedRecipient) else { return }
+        guard model.sendVoiceMessage(data, to: model.selectedRecipients) else { return }
         voiceSent = true
         Task {
             try? await Task.sleep(for: .seconds(2))

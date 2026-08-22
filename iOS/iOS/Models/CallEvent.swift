@@ -44,6 +44,8 @@ struct CallEvent: Codable, Equatable, Identifiable {
     var senderRole: FamilyRole?
     /// nil이면 공간 전체, 값이 있으면 해당 설치 기기만 실제로 알림을 표시한다.
     var targetID: UUID?
+    /// 두 명 이상을 고른 호출의 대상. 구버전 기기의 전체 수신을 막기 위해 targetID와 함께 사용한다.
+    var targetIDs: [UUID]?
     let sentAt: Date
     /// voiceMessage일 때만 존재하는 m4a(AAC) 데이터.
     var voiceData: Data?
@@ -52,7 +54,7 @@ struct CallEvent: Codable, Equatable, Identifiable {
 
     init(id: UUID = UUID(), kind: Kind, spaceID: UUID, senderName: String,
          senderID: UUID? = nil, senderRole: FamilyRole? = nil,
-         targetID: UUID? = nil, sentAt: Date = .now,
+         targetID: UUID? = nil, targetIDs: [UUID]? = nil, sentAt: Date = .now,
          voiceData: Data? = nil, ackFor: UUID? = nil) {
         self.id = id
         self.kind = kind
@@ -61,9 +63,15 @@ struct CallEvent: Codable, Equatable, Identifiable {
         self.senderID = senderID
         self.senderRole = senderRole
         self.targetID = targetID
+        self.targetIDs = targetIDs
         self.sentAt = sentAt
         self.voiceData = voiceData
         self.ackFor = ackFor
+    }
+
+    func isAddressed(to deviceID: UUID) -> Bool {
+        if let targetIDs, !targetIDs.isEmpty { return targetIDs.contains(deviceID) }
+        return targetID == nil || targetID == deviceID
     }
 }
 

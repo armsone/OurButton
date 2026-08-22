@@ -49,6 +49,23 @@ final class CallEventCodingTests: XCTestCase {
         XCTAssertEqual(decoded.version, 1)
     }
 
+    func testMultipleTargetsRoundTripKeepsEveryRecipient() throws {
+        let targetIDs = [UUID(), UUID()]
+        let event = CallEvent(
+            kind: .dingDong,
+            spaceID: spaceID,
+            senderName: "아빠",
+            targetID: UUID(uuidString: "00000000-0000-4000-8000-000000000000"),
+            targetIDs: targetIDs
+        )
+        let decoded = try CallEventCoder.decode(try CallEventCoder.encode(event))
+
+        XCTAssertEqual(decoded.targetIDs, targetIDs)
+        XCTAssertEqual(decoded.version, 1)
+        XCTAssertTrue(decoded.isAddressed(to: targetIDs[1]))
+        XCTAssertFalse(decoded.isAddressed(to: UUID()))
+    }
+
     func testQuietAlertTitleDiffersFromDingDong() {
         XCTAssertNotEqual(CallEvent.Kind.quietAlert.title, CallEvent.Kind.dingDong.title)
         XCTAssertEqual(CallEvent.Kind.quietAlert.arrivalTitle, "톡톡이")

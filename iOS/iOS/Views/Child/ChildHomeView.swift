@@ -14,7 +14,7 @@ struct ChildHomeView: View {
                     actionCards
                     FamilyPresenceList(
                         members: model.membersInCurrentSpace,
-                        selectedID: model.selectedTargetID,
+                        selectedIDs: model.selectedTargetIDs,
                         status: model.transportStatus,
                         onSelect: model.toggleRecipient
                     )
@@ -72,7 +72,7 @@ struct ChildHomeView: View {
                 cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
                 guard !model.shouldSuppressQuietAlertTap() else { return }
-                if model.sendQuietAlert(to: model.selectedRecipient) {
+                if model.sendQuietAlert(to: model.selectedRecipients) {
                     quietAlertSent.toggle()
                 }
             }
@@ -96,7 +96,7 @@ struct ChildHomeView: View {
                 color: .accentColor,
                 cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
-                if model.sendDingDong(to: model.selectedRecipient) {
+                if model.sendDingDong(to: model.selectedRecipients) {
                     dingDongSent.toggle()
                 }
             }

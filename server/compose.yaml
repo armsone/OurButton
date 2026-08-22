@@ -1,7 +1,7 @@
 services:
   button-server:
     build: .
-    image: button-family-button-server:v1.2.1
+    image: button-family-button-server:v1.2.2
     container_name: button-family-server
     restart: unless-stopped
     environment:

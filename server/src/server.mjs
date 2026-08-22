@@ -54,6 +54,7 @@ export function notificationPayload(event) {
       senderName: event.senderName,
       senderID: event.senderID,
       targetID: event.targetID,
+      targetIDs: event.targetIDs,
     },
   };
 }
@@ -280,11 +281,15 @@ async function readJSON(request) {
 
 function validEvent(event, pathSpaceID) {
   const kinds = new Set(["quietAlert", "siren", "dingDong", "voiceMessage", "acknowledge"]);
+  const validTargetIDs = event?.targetIDs === undefined ||
+    (Array.isArray(event.targetIDs) && event.targetIDs.length > 0 &&
+      event.targetIDs.length <= 100 && event.targetIDs.every((id) => UUID_PATTERN.test(id)) &&
+      new Set(event.targetIDs.map((id) => String(id).toLowerCase())).size === event.targetIDs.length);
   return event && event.version === 1 && UUID_PATTERN.test(event.id ?? "") &&
     String(event.spaceID).toLowerCase() === pathSpaceID && kinds.has(event.kind) &&
     typeof event.senderName === "string" && event.senderName.trim().length > 0 &&
     (!event.senderID || UUID_PATTERN.test(event.senderID)) &&
-    (!event.targetID || UUID_PATTERN.test(event.targetID));
+    (!event.targetID || UUID_PATTERN.test(event.targetID)) && validTargetIDs;
 }
 
 export async function createButtonServer(options = {}) {
@@ -364,7 +369,10 @@ export async function createButtonServer(options = {}) {
           return json(response, 400, { error: "invalid call event" });
         }
         let recipients = store.forSpace(spaceID, digest, String(event.senderID ?? "").toLowerCase());
-        if (event.targetID) {
+        if (Array.isArray(event.targetIDs) && event.targetIDs.length > 0) {
+          const targetIDs = new Set(event.targetIDs.map((id) => String(id).toLowerCase()));
+          recipients = recipients.filter((device) => targetIDs.has(device.deviceID));
+        } else if (event.targetID) {
           const targetID = String(event.targetID).toLowerCase();
           recipients = recipients.filter((device) => device.deviceID === targetID);
         }

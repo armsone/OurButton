@@ -60,7 +60,7 @@ struct VoiceMessageView: View {
             Button("보내기") { sendPendingVoice() }
             Button("취소", role: .cancel) { pendingVoiceData = nil }
         } message: {
-            Text(model.selectedRecipient.map { "\($0.name)에게 녹음한 음성을 보내요." }
+            Text(model.selectedRecipientNames.map { "\($0)에게 녹음한 음성을 보내요." }
                  ?? "모두에게 녹음한 음성을 보내요.")
         }
         .onChange(of: recorder.state) { _, newState in
@@ -178,7 +178,7 @@ struct VoiceMessageView: View {
     private func sendPendingVoice() {
         guard let data = pendingVoiceData else { return }
         pendingVoiceData = nil
-        sentPulse = model.sendVoiceMessage(data, to: model.selectedRecipient)
+        sentPulse = model.sendVoiceMessage(data, to: model.selectedRecipients)
         Task {
             try? await Task.sleep(for: .seconds(2))
             sentPulse = false

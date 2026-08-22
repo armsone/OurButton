@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum SetupRoute: Hashable {
     case createSpace
@@ -57,6 +58,7 @@ struct RootView: View {
             BuildVersionFooter()
         }
         .onChange(of: scenePhase) { _, phase in
+            UIApplication.shared.isIdleTimerDisabled = phase == .active
             switch phase {
             case .background:
                 model.applicationDidEnterBackground()
@@ -67,6 +69,9 @@ struct RootView: View {
             @unknown default:
                 break
             }
+        }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
         }
         .task(id: model.phase) {
             guard model.phase == .home else { return }

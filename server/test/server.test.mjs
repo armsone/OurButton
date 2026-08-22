@@ -212,6 +212,38 @@ test("targeted call pushes only the selected device", async (context) => {
   assert.equal(pushes[0].payload.button.targetID, event.targetID);
 });
 
+test("multi-targeted call pushes only the selected devices", async (context) => {
+  const pushes = [];
+  const { origin } = await startServer(context, { apns: fakePush(pushes) });
+  const selectedIDs = [
+    "086b7a17-9347-4b3d-b338-22031e236081",
+    "9c8ddbc8-ca99-4d94-9d34-b059833f66b1",
+  ];
+  const unselectedID = "d12ff8b9-1f83-4998-8566-fc9e73f6e531";
+  for (const [index, deviceID] of [...selectedIDs, unselectedID].entries()) {
+    assert.equal((await registerDevice(origin, {
+      token: String(index + 1).repeat(64), deviceID, environment: "sandbox",
+    })).status, 204);
+  }
+
+  const event = {
+    version: 1,
+    id: "2F3262C5-B9C7-4CA2-9569-D02978A78345",
+    kind: "dingDong",
+    spaceID: SPACE_ID,
+    senderName: "아빠",
+    senderID: "aaaaaaaa-1f83-4998-8566-fc9e73f6e531",
+    targetID: "00000000-0000-4000-8000-000000000000",
+    targetIDs: selectedIDs.map((id) => id.toUpperCase()),
+    sentAt: new Date().toISOString(),
+  };
+  const { response: sent } = await sendCall(origin, event);
+
+  assert.equal(sent.status, 202);
+  assert.deepEqual(new Set(pushes.map(({ device }) => device.deviceID)), new Set(selectedIDs));
+  assert.equal(pushes.length, 2);
+});
+
 test("member directory returns every registered recipient without push credentials", async (context) => {
   const { origin } = await startServer(context, { apns: fakePush([]) });
   const members = [
