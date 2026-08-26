@@ -16,30 +16,6 @@ struct SettingsView: View {
                     LabeledContent("역할", value: model.role?.title ?? "-")
                     LabeledContent("내 이름", value: model.displayName.isEmpty ? "-" : model.displayName)
                 }
-                ForEach(model.roomMemberships) { membership in
-                    Button {
-                        model.switchRoom(to: membership.id)
-                    } label: {
-                        HStack {
-                            Text(membership.space.name)
-                            Spacer()
-                            if membership.id == model.space?.id {
-                                Label("사용 중", systemImage: "checkmark.circle.fill")
-                                    .font(.caption)
-                            } else {
-                                Text("전환")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .disabled(membership.id == model.space?.id)
-                }
-                NavigationLink(value: SetupRoute.createSpace) {
-                    Label("새 가족 공간 만들기", systemImage: "plus.circle")
-                }
-                NavigationLink(value: SetupRoute.joinSpace) {
-                    Label("다른 공간 초대로 참여", systemImage: "qrcode.viewfinder")
-                }
                 Button("역할 다시 고르기") {
                     model.leaveRoleOnly()
                 }
@@ -47,7 +23,7 @@ struct SettingsView: View {
                     showLeaveConfirmation = true
                 }
             } header: {
-                Label("가족 공간", systemImage: "person.3.fill")
+                Label("현재 공간", systemImage: "person.3.fill")
             }
 
             Section {

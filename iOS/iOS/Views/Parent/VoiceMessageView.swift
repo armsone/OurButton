@@ -29,7 +29,7 @@ struct VoiceMessageView: View {
                     statusText
 
                     if sentPulse {
-                        Label("전송했어요", systemImage: "checkmark.circle.fill")
+                        Label("전송을 시작했어요", systemImage: "paperplane.circle.fill")
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(.green)
                     }

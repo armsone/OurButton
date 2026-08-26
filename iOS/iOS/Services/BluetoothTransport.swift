@@ -98,6 +98,8 @@ final class BluetoothTransport: NSObject, CallTransport {
             transmit(event)
             return
         }
+        // updateValue는 구독 중인 central이 없으면 실제 전달 없이 성공처럼 끝난다.
+        guard !subscribedCentrals.isEmpty else { throw TransportError.noPeers }
         recentOutgoing[event.id] = RecentOutgoing(event: event, expiresAt: .now.addingTimeInterval(30))
         transmit(event)
         scheduleRetries(for: event)

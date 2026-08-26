@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         Task { @MainActor in
             let received = await RemoteNotificationRouter.route(userInfo)
-            completionHandler(received ? .newData : .noData)
+            completionHandler(received.receivedData ? .newData : .noData)
         }
     }
 }
@@ -47,9 +47,12 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         Task { @MainActor in
-            if await RemoteNotificationRouter.route(notification.request.content.userInfo) {
+            switch await RemoteNotificationRouter.route(notification.request.content.userInfo) {
+            case .suppressed:
+                completionHandler([])
+            case .handled:
                 completionHandler([.banner])
-            } else {
+            case .notHandled:
                 completionHandler([.banner, .sound])
             }
         }

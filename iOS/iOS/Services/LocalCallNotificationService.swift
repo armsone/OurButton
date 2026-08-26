@@ -45,13 +45,15 @@ final class LocalCallNotificationService {
         UNUserNotificationCenter.current().add(request)
     }
 
-    func clearDeliveredCalls() {
+    func clearDeliveredCalls(spaceID: UUID? = nil) {
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { notifications in
             let identifiers = notifications
                 .filter {
-                    $0.request.identifier.hasPrefix("family-call-") ||
-                    $0.request.content.threadIdentifier.hasPrefix("family-call-")
+                    let isFamilyCall = $0.request.identifier.hasPrefix("family-call-") ||
+                        $0.request.content.threadIdentifier.hasPrefix("family-call-")
+                    guard isFamilyCall, let spaceID else { return isFamilyCall }
+                    return $0.request.content.threadIdentifier == "family-call-\(spaceID.uuidString)"
                 }
                 .map(\.request.identifier)
             center.removeDeliveredNotifications(withIdentifiers: identifiers)

@@ -13,8 +13,10 @@ struct ChildHomeView: View {
                 VStack(spacing: 18) {
                     FamilyPresenceList(
                         members: model.membersInCurrentSpace,
+                        durableMemberCount: model.durableMemberCount,
                         selectedIDs: model.selectedTargetIDs,
                         status: model.transportStatus,
+                        notificationMuteSyncState: model.notificationMuteSyncState,
                         onSelect: model.toggleRecipient
                     )
                     actionCards
@@ -43,6 +45,12 @@ struct ChildHomeView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                NavigationLink(value: SetupRoute.spaceSelection) {
+                    Image(systemName: "rectangle.stack.fill")
+                }
+                .accessibilityLabel("공간 선택")
+            }
             ToolbarItem(placement: .principal) {
                 HomeNavigationTitle(
                     title: model.space?.name ?? "버튼",
@@ -52,15 +60,17 @@ struct ChildHomeView: View {
                 )
             }
             ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink {
-                    SettingsView()
-                } label: {
+                NavigationLink(value: SetupRoute.settings) {
                     Image(systemName: "gearshape")
                 }
+                .accessibilityLabel("설정")
             }
         }
         .sensoryFeedback(.success, trigger: dingDongSent)
         .sensoryFeedback(.success, trigger: quietAlertSent)
+        .refreshable { await model.refreshHomeState() }
+        .onAppear { model.homeDidAppear() }
+        .onDisappear { model.homeDidDisappear() }
     }
 
     private var actionCards: some View {

@@ -40,7 +40,7 @@ struct RoleSelectionView: View {
                     title: role.title,
                     subtitle: role.subtitle,
                     symbolName: role.symbolName,
-                    color: role == .parent ? BKStyle.accent : BKStyle.voice
+                    color: role.usesParentExperience ? BKStyle.accent : BKStyle.voice
                 ) {
                     model.select(role: role)
                 }

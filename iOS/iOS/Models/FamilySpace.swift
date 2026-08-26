@@ -26,4 +26,16 @@ struct FamilyRoomMembership: Codable, Equatable, Identifiable {
     let space: FamilySpace
     var displayName: String
     var role: FamilyRole?
+    /// nil은 이 필드가 없던 기존 저장 형식이며, 알림 켜짐과 같습니다.
+    var notificationsMuted: Bool?
+
+    init(space: FamilySpace, displayName: String, role: FamilyRole?,
+         notificationsMuted: Bool? = nil) {
+        self.space = space
+        self.displayName = displayName
+        self.role = role
+        self.notificationsMuted = notificationsMuted
+    }
+
+    var areNotificationsMuted: Bool { notificationsMuted ?? false }
 }

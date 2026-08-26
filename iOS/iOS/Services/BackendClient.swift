@@ -39,12 +39,22 @@ protocol BackendClient: Sendable {
     func send(_ event: CallEvent, spaceSecret: String) async throws
     func fetchEvent(id: UUID, space: FamilySpace) async throws -> CallEvent
     func fetchMembers(space: FamilySpace) async throws -> [RemoteFamilyMember]
+    func fetchEvents(space: FamilySpace, deviceID: UUID, cursor: String?) async throws -> RemoteEventPage
+    func acknowledgeEvent(id: UUID, space: FamilySpace, deviceID: UUID) async throws
+    func setNotificationsMuted(_ muted: Bool, space: FamilySpace, deviceID: UUID) async throws
 }
 
 struct RemoteFamilyMember: Decodable, Sendable {
     let deviceID: UUID
     let name: String
     let role: FamilyRole
+    let notificationsMuted: Bool?
+}
+
+struct RemoteEventPage: Sendable, Equatable {
+    let events: [CallEvent]
+    let cursor: String?
+    let hasMore: Bool
 }
 
 struct HTTPBackendClient: BackendClient {
@@ -77,6 +87,7 @@ struct HTTPBackendClient: BackendClient {
     func send(_ event: CallEvent, spaceSecret: String) async throws {
         guard let baseURL = configuration.baseURL else { throw BackendError.notConfigured }
         var request = URLRequest(url: baseURL.appending(path: "v1/spaces/\(event.spaceID.uuidString)/calls"))
+        request.timeoutInterval = 12
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(spaceSecret, forHTTPHeaderField: "X-Space-Secret")
@@ -89,6 +100,7 @@ struct HTTPBackendClient: BackendClient {
         var request = URLRequest(url: baseURL.appending(
             path: "v1/spaces/\(space.id.uuidString)/calls/\(id.uuidString)"
         ))
+        request.timeoutInterval = 12
         request.setValue(space.secret, forHTTPHeaderField: "X-Space-Secret")
         let data = try await perform(request)
         return try CallEventCoder.decode(data)
@@ -100,13 +112,69 @@ struct HTTPBackendClient: BackendClient {
         var request = URLRequest(url: baseURL.appending(
             path: "v1/spaces/\(space.id.uuidString)/members"
         ))
+        request.timeoutInterval = 12
         request.setValue(space.secret, forHTTPHeaderField: "X-Space-Secret")
         return try JSONDecoder().decode(Response.self, from: await perform(request)).members
+    }
+
+    func fetchEvents(space: FamilySpace, deviceID: UUID, cursor: String?) async throws -> RemoteEventPage {
+        struct Response: Decodable {
+            let events: [CallEvent]
+            let cursor: String?
+            let hasMore: Bool
+        }
+        guard let baseURL = configuration.baseURL else { throw BackendError.notConfigured }
+        var components = URLComponents(
+            url: baseURL.appending(path: "v1/spaces/\(space.id.uuidString)/events"),
+            resolvingAgainstBaseURL: false
+        )
+        var queryItems = [URLQueryItem(name: "deviceID", value: deviceID.uuidString)]
+        if let cursor { queryItems.append(URLQueryItem(name: "cursor", value: cursor)) }
+        components?.queryItems = queryItems
+        guard let url = components?.url else { throw BackendError.notConfigured }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue(space.secret, forHTTPHeaderField: "X-Space-Secret")
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let response = try decoder.decode(Response.self, from: await perform(request))
+        for event in response.events { try CallEventCoder.validate(event) }
+        return RemoteEventPage(events: response.events, cursor: response.cursor, hasMore: response.hasMore)
+    }
+
+    func acknowledgeEvent(id: UUID, space: FamilySpace, deviceID: UUID) async throws {
+        struct Body: Encodable { let deviceID: UUID }
+        guard let baseURL = configuration.baseURL else { throw BackendError.notConfigured }
+        var request = URLRequest(url: baseURL.appending(
+            path: "v1/spaces/\(space.id.uuidString)/events/\(id.uuidString)/ack"
+        ))
+        request.timeoutInterval = 12
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(space.secret, forHTTPHeaderField: "X-Space-Secret")
+        request.httpBody = try JSONEncoder().encode(Body(deviceID: deviceID))
+        try await perform(request)
+    }
+
+    func setNotificationsMuted(_ muted: Bool, space: FamilySpace, deviceID: UUID) async throws {
+        struct Body: Encodable {
+            let spaceID: UUID
+            let secret: String
+            let deviceID: UUID
+            let notificationsMuted: Bool
+        }
+        try await post(path: "v1/devices", body: Body(
+            spaceID: space.id,
+            secret: space.secret,
+            deviceID: deviceID,
+            notificationsMuted: muted
+        ))
     }
 
     private func post(path: String, body: some Encodable) async throws {
         guard let baseURL = configuration.baseURL else { throw BackendError.notConfigured }
         var request = URLRequest(url: baseURL.appending(path: path))
+        request.timeoutInterval = 12
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)

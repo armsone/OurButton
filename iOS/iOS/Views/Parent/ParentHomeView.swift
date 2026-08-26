@@ -4,7 +4,6 @@ import UIKit
 struct ParentHomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
-    @State private var showInviteSheet = false
     @State private var dingDongSent = false
     @State private var quietAlertSent = false
     @State private var isHoldingQuietAlert = false
@@ -21,8 +20,10 @@ struct ParentHomeView: View {
                 VStack(spacing: 18) {
                     FamilyPresenceList(
                         members: model.membersInCurrentSpace,
+                        durableMemberCount: model.durableMemberCount,
                         selectedIDs: model.selectedTargetIDs,
                         status: model.transportStatus,
+                        notificationMuteSyncState: model.notificationMuteSyncState,
                         onSelect: model.toggleRecipient
                     )
                     actionCards
@@ -48,23 +49,17 @@ struct ParentHomeView: View {
                 )
             }
             ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    showInviteSheet = true
-                } label: {
-                    Image(systemName: "qrcode")
+                NavigationLink(value: SetupRoute.spaceSelection) {
+                    Image(systemName: "rectangle.stack.fill")
                 }
-                .accessibilityLabel("가족 초대 QR 보기")
+                .accessibilityLabel("공간 선택")
             }
             ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink {
-                    SettingsView()
-                } label: {
+                NavigationLink(value: SetupRoute.settings) {
                     Image(systemName: "gearshape")
                 }
+                .accessibilityLabel("설정")
             }
-        }
-        .sheet(isPresented: $showInviteSheet) {
-            InviteQRView()
         }
         .sensoryFeedback(.success, trigger: dingDongSent)
         .sensoryFeedback(.success, trigger: quietAlertSent)
@@ -88,6 +83,9 @@ struct ParentHomeView: View {
             pendingVoiceData = data
             recorder.reset()
         }
+        .refreshable { await model.refreshHomeState() }
+        .onAppear { model.homeDidAppear() }
+        .onDisappear { model.homeDidDisappear() }
     }
 
     private var actionCards: some View {
@@ -161,7 +159,7 @@ struct ParentHomeView: View {
     }
 
     private var voiceButtonTitle: String {
-        if voiceSent { return "전송했어요" }
+        if voiceSent { return "전송 시작" }
         switch recorder.state {
         case .requestingPermission: return "권한 확인 중…"
         case .recording: return "녹음 중…"

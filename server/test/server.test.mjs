@@ -206,7 +206,9 @@ test("targeted call pushes only the selected device", async (context) => {
   });
 
   assert.equal(sent.status, 202);
-  assert.deepEqual(await sent.json(), { delivered: 1, attempted: 1 });
+  assert.deepEqual(await sent.json(), {
+    delivered: 1, attempted: 1, queued: true, deliveryState: "queued", queuedRecipients: 1,
+  });
   assert.equal(pushes.length, 1);
   assert.equal(pushes[0].device.deviceID, selectedID);
   assert.equal(pushes[0].payload.button.targetID, event.targetID);
@@ -263,8 +265,8 @@ test("member directory returns every registered recipient without push credentia
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.deepEqual(body.members, [
-    { deviceID: members[0][1], name: "엄마", role: "parent" },
-    { deviceID: members[1][1], name: "첫째", role: "child" },
+    { deviceID: members[0][1], name: "엄마", role: "parent", notificationsMuted: false },
+    { deviceID: members[1][1], name: "첫째", role: "child", notificationsMuted: false },
   ]);
   assert.equal(JSON.stringify(body).includes(members[0][0]), false);
   assert.equal(JSON.stringify(body).includes(secretDigest(SECRET)), false);
@@ -291,8 +293,454 @@ test("member directory rejects a wrong space secret and deduplicates device reco
     headers: { "x-space-secret": SECRET },
   });
   assert.deepEqual(await response.json(), {
-    members: [{ deviceID, name: "새 이름", role: "child" }],
+    members: [{ deviceID, name: "새 이름", role: "child", notificationsMuted: false }],
   });
+});
+
+test("token-optional registration keeps membership and preserves an existing push token", async (context) => {
+  const { origin, dataDir } = await startServer(context, { apns: fakePush([]) });
+  const deviceID = "086b7a17-9347-4b3d-b338-22031e236081";
+  assert.equal((await registerDevice(origin, {
+    token: ANDROID_TOKEN, platform: "android", deviceID, name: "처음 이름",
+  })).status, 204);
+  assert.equal((await registerDevice(origin, {
+    token: "", platform: "android", deviceID, name: "바뀐 이름",
+  })).status, 204);
+
+  const devices = JSON.parse(await readFile(path.join(dataDir, "devices.json"), "utf8"));
+  assert.equal(devices.length, 1);
+  assert.equal(devices[0].token, ANDROID_TOKEN);
+
+  const response = await fetch(`${origin}/v1/spaces/${SPACE_ID}/members`, {
+    headers: { "x-space-secret": SECRET },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    members: [{ deviceID, name: "바뀐 이름", role: "child", notificationsMuted: false }],
+  });
+  assert.equal((await registerDevice(origin, {
+    token: 1234, platform: "android", deviceID,
+  })).status, 400);
+});
+
+test("tokenless members see the same complete member directory", async (context) => {
+  const { origin, dataDir } = await startServer(context, { apns: fakePush([]) });
+  const firstID = "086b7a17-9347-4b3d-b338-22031e236081";
+  const secondID = "9c8ddbc8-ca99-4d94-9d34-b059833f66b1";
+  for (const [deviceID, name, role] of [
+    [firstID, "엄마", "parent"],
+    [secondID, "첫째", "child"],
+  ]) {
+    assert.equal((await registerDevice(origin, {
+      token: "", platform: "android", deviceID, name, role,
+    })).status, 204);
+  }
+  await assert.rejects(readFile(path.join(dataDir, "devices.json"), "utf8"), { code: "ENOENT" });
+
+  const expected = {
+    members: [
+      { deviceID: firstID, name: "엄마", role: "parent", notificationsMuted: false },
+      { deviceID: secondID, name: "첫째", role: "child", notificationsMuted: false },
+    ],
+  };
+  for (const ignoredCaller of [firstID, secondID]) {
+    const response = await fetch(`${origin}/v1/spaces/${SPACE_ID}/members`, {
+      headers: { "x-space-secret": SECRET, "x-device-id": ignoredCaller },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), expected);
+  }
+});
+
+test("three sequential registrations return one deterministic directory including general, tokenless, and muted", async (context) => {
+  const { origin } = await startServer(context, { apns: fakePush([]), fcm: fakePush([]) });
+  const members = [
+    ["086b7a17-9347-4b3d-b338-22031e236081", "엄마", "parent", "a".repeat(64), "ios"],
+    ["9c8ddbc8-ca99-4d94-9d34-b059833f66b1", "삼촌", "general", "", "android"],
+    ["d12ff8b9-1f83-4998-8566-fc9e73f6e531", "첫째", "child", ANDROID_TOKEN, "android"],
+  ];
+  for (const [deviceID, name, role, token, platform] of members) {
+    assert.equal((await registerDevice(origin, {
+      deviceID, name, role, token, platform, environment: "sandbox",
+    })).status, 204);
+  }
+  assert.equal((await fetch(`${origin}/v1/devices`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      spaceID: SPACE_ID, secret: SECRET, deviceID: members[1][0], notificationsMuted: true,
+    }),
+  })).status, 204);
+
+  const expected = { members: [
+    { deviceID: members[0][0], name: "엄마", role: "parent", notificationsMuted: false },
+    { deviceID: members[1][0], name: "삼촌", role: "general", notificationsMuted: true },
+    { deviceID: members[2][0], name: "첫째", role: "child", notificationsMuted: false },
+  ] };
+  for (const [deviceID] of members) {
+    const response = await fetch(`${origin}/v1/spaces/${SPACE_ID}/members`, {
+      headers: { "x-space-secret": SECRET, "x-device-id": deviceID },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), expected);
+  }
+
+  assert.equal((await registerDevice(origin, {
+    deviceID: members[1][0], name: "일반 가족", role: "general", token: "", platform: "android",
+  })).status, 204);
+  const updated = await fetch(`${origin}/v1/spaces/${SPACE_ID}/members`, {
+    headers: { "x-space-secret": SECRET },
+  });
+  expected.members[1].name = "일반 가족";
+  assert.deepEqual(await updated.json(), expected);
+  assert.equal((await registerDevice(origin, {
+    deviceID: members[1][0], role: "unknown", token: "", platform: "android",
+  })).status, 400);
+});
+
+test("concurrent three-device upserts never drop memberships", async (context) => {
+  const { origin } = await startServer(context, { apns: fakePush([]), fcm: fakePush([]) });
+  const registrations = [
+    { deviceID: "086b7a17-9347-4b3d-b338-22031e236081", name: "A", role: "parent", token: "a".repeat(64), environment: "sandbox" },
+    { deviceID: "9c8ddbc8-ca99-4d94-9d34-b059833f66b1", name: "B", role: "general", token: "", platform: "android" },
+    { deviceID: "d12ff8b9-1f83-4998-8566-fc9e73f6e531", name: "C", role: "child", token: ANDROID_TOKEN, platform: "android" },
+  ];
+  const responses = await Promise.all(registrations.flatMap((fields) =>
+    Array.from({ length: 6 }, () => registerDevice(origin, fields))
+  ));
+  assert.deepEqual(responses.map((response) => response.status), Array(18).fill(204));
+
+  assert.equal((await registerDevice(origin, {
+    ...registrations[1], name: "B 수정",
+  })).status, 204);
+  const expected = { members: [
+    { deviceID: registrations[0].deviceID, name: "A", role: "parent", notificationsMuted: false },
+    { deviceID: registrations[1].deviceID, name: "B 수정", role: "general", notificationsMuted: false },
+    { deviceID: registrations[2].deviceID, name: "C", role: "child", notificationsMuted: false },
+  ] };
+  for (const registration of registrations) {
+    const response = await fetch(`${origin}/v1/spaces/${SPACE_ID}/members`, {
+      headers: { "x-space-secret": SECRET, "x-device-id": registration.deviceID },
+    });
+    assert.deepEqual(await response.json(), expected);
+  }
+});
+
+test("restart migration imports missing devices without overwriting durable membership fields", async (context) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "button-membership-migration-test-"));
+  const firstID = "086b7a17-9347-4b3d-b338-22031e236081";
+  const secondID = "9c8ddbc8-ca99-4d94-9d34-b059833f66b1";
+  const thirdID = "d12ff8b9-1f83-4998-8566-fc9e73f6e531";
+  await writeFile(path.join(dataDir, "memberships.json"), JSON.stringify([
+    {
+      spaceID: SPACE_ID, secretHash: secretDigest(SECRET), deviceID: secondID,
+      name: "최신 이름", role: "general", notificationsMuted: true,
+      updatedAt: "2026-08-26T01:00:00.000Z",
+    },
+    {
+      spaceID: SPACE_ID, secretHash: secretDigest(SECRET), deviceID: thirdID,
+      name: "역할 없는 기존 가족", updatedAt: "2026-08-26T01:00:00.000Z",
+    },
+  ]));
+  await writeFile(path.join(dataDir, "devices.json"), JSON.stringify([
+    {
+      token: "a".repeat(64), platform: "ios", spaceID: SPACE_ID,
+      secretHash: secretDigest(SECRET), deviceID: firstID, name: "엄마", role: "parent",
+      environment: "sandbox", updatedAt: "2026-08-25T01:00:00.000Z",
+    },
+    {
+      token: "b".repeat(64), platform: "ios", spaceID: SPACE_ID,
+      secretHash: secretDigest(SECRET), deviceID: secondID, name: "오래된 이름", role: "child",
+      environment: "sandbox", updatedAt: "2026-08-25T01:00:00.000Z",
+    },
+  ]));
+  const { origin } = await startServer(context, { dataDir, apns: fakePush([]) });
+  const response = await fetch(`${origin}/v1/spaces/${SPACE_ID}/members`, {
+    headers: { "x-space-secret": SECRET },
+  });
+  assert.deepEqual(await response.json(), { members: [
+    { deviceID: firstID, name: "엄마", role: "parent", notificationsMuted: false },
+    { deviceID: secondID, name: "최신 이름", role: "general", notificationsMuted: true },
+    { deviceID: thirdID, name: "역할 없는 기존 가족", role: "child", notificationsMuted: false },
+  ] });
+});
+
+test("general sender role is preserved in event and push routing metadata", async (context) => {
+  const pushes = [];
+  const { origin } = await startServer(context, { apns: fakePush(pushes) });
+  const receiverID = "086b7a17-9347-4b3d-b338-22031e236081";
+  const senderID = "9c8ddbc8-ca99-4d94-9d34-b059833f66b1";
+  assert.equal((await registerDevice(origin, {
+    token: "a".repeat(64), deviceID: receiverID, role: "parent", environment: "sandbox",
+  })).status, 204);
+  assert.equal((await registerDevice(origin, {
+    token: "", platform: "android", deviceID: senderID, role: "general", name: "일반 가족",
+  })).status, 204);
+  const { event, response } = await sendCall(origin, {
+    senderID, senderRole: "general", targetID: receiverID,
+  });
+  assert.equal(response.status, 202);
+  assert.equal(pushes[0].payload.button.senderRole, "general");
+  assert.equal(fcmDataPayload(event).senderRole, "general");
+  const fetched = await fetch(`${origin}/v1/spaces/${SPACE_ID}/calls/${event.id}`, {
+    headers: { "x-space-secret": SECRET },
+  });
+  assert.equal((await fetched.json()).senderRole, "general");
+  const invalid = await sendCall(origin, {
+    id: "a4f497b4-c83c-4ba9-8f2d-2fd625294dc0", senderID, senderRole: "unknown", targetID: receiverID,
+  });
+  assert.equal(invalid.response.status, 400);
+});
+
+test("targeted tokenless inbox polling and per-device ACK are durable and idempotent", async (context) => {
+  const pushes = [];
+  const { origin } = await startServer(context, { apns: fakePush(pushes) });
+  const senderID = "086b7a17-9347-4b3d-b338-22031e236081";
+  const offlineID = "9c8ddbc8-ca99-4d94-9d34-b059833f66b1";
+  const otherID = "d12ff8b9-1f83-4998-8566-fc9e73f6e531";
+  assert.equal((await registerDevice(origin, {
+    token: "a".repeat(64), deviceID: senderID, role: "parent", environment: "sandbox",
+  })).status, 204);
+  assert.equal((await registerDevice(origin, {
+    token: "", platform: "android", deviceID: offlineID, role: "general", name: "오프라인 가족",
+  })).status, 204);
+  assert.equal((await registerDevice(origin, {
+    token: "c".repeat(64), deviceID: otherID, role: "child", environment: "sandbox",
+  })).status, 204);
+
+  const targeted = await sendCall(origin, { senderID, targetID: offlineID });
+  assert.equal(targeted.response.status, 202);
+  assert.deepEqual(await targeted.response.json(), {
+    delivered: 0, attempted: 0, queued: true, deliveryState: "queued", queuedRecipients: 1,
+  });
+  assert.equal(pushes.length, 0);
+
+  const inbox = async (deviceID, cursor) => fetch(
+    `${origin}/v1/spaces/${SPACE_ID}/events?deviceID=${deviceID}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+    { headers: { "x-space-secret": SECRET } },
+  );
+  const firstInbox = await inbox(offlineID);
+  assert.equal(firstInbox.status, 200);
+  const firstPage = await firstInbox.json();
+  assert.deepEqual(firstPage.events, [targeted.event]);
+  assert.match(firstPage.cursor, /^\d+:[0-9a-f-]{36}$/);
+  assert.equal(firstPage.hasMore, false);
+  assert.deepEqual((await (await inbox(offlineID, firstPage.cursor)).json()).events, [targeted.event]);
+  assert.deepEqual((await (await inbox(otherID)).json()).events, []);
+
+  const ack = (deviceID, eventID = targeted.event.id) => fetch(
+    `${origin}/v1/spaces/${SPACE_ID}/events/${eventID}/ack`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-space-secret": SECRET },
+      body: JSON.stringify({ deviceID }),
+    },
+  );
+  assert.equal((await ack(otherID)).status, 404);
+  assert.deepEqual(await (await ack(offlineID)).json(), { acknowledged: true, duplicate: false });
+  assert.deepEqual(await (await ack(offlineID)).json(), { acknowledged: true, duplicate: true });
+  assert.deepEqual((await (await inbox(offlineID, firstPage.cursor)).json()).events, []);
+
+  assert.equal((await registerDevice(origin, {
+    token: "b".repeat(64), deviceID: offlineID, role: "general", environment: "sandbox",
+  })).status, 204);
+  const retried = await sendCall(origin, targeted.event);
+  assert.equal(retried.response.status, 200);
+  assert.deepEqual(await retried.response.json(), {
+    delivered: 0, attempted: 0, queued: false, deliveryState: "acknowledged",
+    acknowledgedRecipients: 1, duplicate: true,
+  });
+  assert.equal(pushes.length, 0);
+
+  const broadcast = await sendCall(origin, {
+    id: "a4f497b4-c83c-4ba9-8f2d-2fd625294dc0", senderID,
+  });
+  assert.equal(broadcast.response.status, 202);
+  assert.deepEqual((await (await inbox(offlineID, firstPage.cursor)).json()).events, [broadcast.event]);
+  assert.deepEqual((await (await inbox(otherID)).json()).events, [broadcast.event]);
+  assert.equal((await ack(offlineID, broadcast.event.id)).status, 200);
+  assert.deepEqual((await (await inbox(otherID)).json()).events, [broadcast.event]);
+});
+
+test("manual mute is authenticated, idempotent, visible, and preserves membership and token", async (context) => {
+  const pushes = [];
+  const { origin, dataDir } = await startServer(context, { apns: fakePush(pushes) });
+  const receiverID = "086b7a17-9347-4b3d-b338-22031e236081";
+  const senderID = "d12ff8b9-1f83-4998-8566-fc9e73f6e531";
+  assert.equal((await registerDevice(origin, {
+    token: "a".repeat(64), deviceID: receiverID, name: "받는 가족", role: "child",
+    environment: "sandbox",
+  })).status, 204);
+  assert.equal((await registerDevice(origin, {
+    token: "", platform: "android", deviceID: senderID, name: "보내는 가족", role: "parent",
+  })).status, 204);
+
+  const mute = (secret, notificationsMuted, deviceID = receiverID) => fetch(`${origin}/v1/devices`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ spaceID: SPACE_ID, secret, deviceID, notificationsMuted }),
+  });
+  assert.equal((await mute("f".repeat(32), true)).status, 401);
+  assert.equal((await mute(SECRET, true, "9c8ddbc8-ca99-4d94-9d34-b059833f66b1")).status, 401);
+  assert.equal((await mute(SECRET, "true")).status, 400);
+  const concurrent = await Promise.all(Array.from({ length: 8 }, () => mute(SECRET, true)));
+  assert.deepEqual(concurrent.map((response) => response.status), Array(8).fill(204));
+
+  const membersResponse = await fetch(`${origin}/v1/spaces/${SPACE_ID}/members`, {
+    headers: { "x-space-secret": SECRET },
+  });
+  assert.deepEqual(await membersResponse.json(), { members: [
+    { deviceID: receiverID, name: "받는 가족", role: "child", notificationsMuted: true },
+    { deviceID: senderID, name: "보내는 가족", role: "parent", notificationsMuted: false },
+  ] });
+  const devices = JSON.parse(await readFile(path.join(dataDir, "devices.json"), "utf8"));
+  assert.equal(devices.length, 1);
+  assert.equal(devices[0].token, "a".repeat(64));
+
+  const mutedCall = await sendCall(origin, { senderID });
+  assert.equal(mutedCall.response.status, 202);
+  assert.deepEqual(await mutedCall.response.json(), {
+    delivered: 0, attempted: 0, muted: 1, queued: true,
+    deliveryState: "queued", queuedRecipients: 1,
+  });
+  assert.equal(pushes.length, 0);
+  const fetched = await fetch(`${origin}/v1/spaces/${SPACE_ID}/calls/${mutedCall.event.id}`, {
+    headers: { "x-space-secret": SECRET },
+  });
+  assert.equal(fetched.status, 200);
+  assert.deepEqual(await fetched.json(), mutedCall.event);
+
+  assert.equal((await mute(SECRET, false)).status, 204);
+  const unmutedCall = await sendCall(origin, {
+    id: "a4f497b4-c83c-4ba9-8f2d-2fd625294dc0", senderID,
+  });
+  assert.equal(unmutedCall.response.status, 202);
+  assert.deepEqual(await unmutedCall.response.json(), {
+    delivered: 1, attempted: 1, queued: true, deliveryState: "queued", queuedRecipients: 1,
+  });
+  assert.equal(pushes.length, 1);
+});
+
+test("mixed muted and active recipients report mute count and never push muted device", async (context) => {
+  const pushes = [];
+  const { origin } = await startServer(context, { apns: fakePush(pushes) });
+  const mutedID = "086b7a17-9347-4b3d-b338-22031e236081";
+  const activeID = "9c8ddbc8-ca99-4d94-9d34-b059833f66b1";
+  const senderID = "d12ff8b9-1f83-4998-8566-fc9e73f6e531";
+  for (const [index, deviceID] of [mutedID, activeID].entries()) {
+    assert.equal((await registerDevice(origin, {
+      token: String(index + 1).repeat(64), deviceID, environment: "sandbox",
+    })).status, 204);
+  }
+  assert.equal((await registerDevice(origin, {
+    token: "", platform: "android", deviceID: senderID, role: "parent",
+  })).status, 204);
+  assert.equal((await fetch(`${origin}/v1/devices`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      spaceID: SPACE_ID, secret: SECRET, deviceID: mutedID, notificationsMuted: true,
+    }),
+  })).status, 204);
+
+  const { response } = await sendCall(origin, { senderID });
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), {
+    delivered: 1, attempted: 1, muted: 1, queued: true,
+    deliveryState: "queued", queuedRecipients: 2,
+  });
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].device.deviceID, activeID);
+});
+
+test("calls require a registered space secret and tokenless delivery is not false success", async (context) => {
+  const { origin } = await startServer(context, { apns: fakePush([]) });
+  const senderID = "d12ff8b9-1f83-4998-8566-fc9e73f6e531";
+  assert.equal((await registerDevice(origin, {
+    token: "", platform: "android", deviceID: senderID, name: "아빠", role: "parent",
+  })).status, 204);
+  assert.equal((await registerDevice(origin, {
+    token: "", platform: "android",
+    deviceID: "086b7a17-9347-4b3d-b338-22031e236081", name: "첫째", role: "child",
+  })).status, 204);
+
+  const wrong = await fetch(`${origin}/v1/spaces/${SPACE_ID}/calls`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-space-secret": "f".repeat(32) },
+    body: JSON.stringify({
+      version: 1,
+      id: "2f3262c5-b9c7-4ca2-9569-d02978a78345",
+      kind: "dingDong",
+      spaceID: SPACE_ID,
+      senderName: "아빠",
+      senderID,
+      senderRole: "parent",
+      sentAt: new Date().toISOString(),
+    }),
+  });
+  assert.equal(wrong.status, 401);
+
+  const { event, response } = await sendCall(origin, { senderID });
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), {
+    delivered: 0,
+    attempted: 0,
+    queued: true,
+    deliveryState: "queued",
+    queuedRecipients: 1,
+  });
+  const fetched = await fetch(`${origin}/v1/spaces/${SPACE_ID}/calls/${event.id}`, {
+    headers: { "x-space-secret": SECRET },
+  });
+  assert.equal(fetched.status, 200);
+  assert.deepEqual(await fetched.json(), event);
+});
+
+test("event retries are idempotent and conflicting payloads are rejected", async (context) => {
+  const pushes = [];
+  const { origin } = await startServer(context, { apns: fakePush(pushes) });
+  assert.equal((await registerDevice(origin, {
+    token: "a".repeat(64),
+    deviceID: "086b7a17-9347-4b3d-b338-22031e236081",
+    environment: "sandbox",
+  })).status, 204);
+
+  const first = await sendCall(origin);
+  assert.equal(first.response.status, 202);
+  assert.deepEqual(await first.response.json(), {
+    delivered: 1, attempted: 1, queued: true, deliveryState: "queued", queuedRecipients: 1,
+  });
+  const reordered = Object.fromEntries(Object.entries(first.event).reverse());
+  const retry = await fetch(`${origin}/v1/spaces/${SPACE_ID}/calls`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-space-secret": SECRET },
+    body: JSON.stringify(reordered),
+  });
+  assert.equal(retry.status, 202);
+  assert.deepEqual(await retry.json(), {
+    delivered: 1, attempted: 1, queued: true, deliveryState: "queued",
+    queuedRecipients: 1, duplicate: true,
+  });
+  assert.equal(pushes.length, 2);
+  assert.equal(pushes[0].payload.button.eventID, pushes[1].payload.button.eventID);
+
+  const conflict = await sendCall(origin, { id: first.event.id, kind: "siren" });
+  assert.equal(conflict.response.status, 409);
+  assert.deepEqual(await conflict.response.json(), {
+    error: "event ID already has a different payload",
+  });
+});
+
+test("voice events reject missing or non-canonical payload data", async (context) => {
+  const { origin } = await startServer(context, { apns: fakePush([]) });
+  assert.equal((await registerDevice(origin, {
+    token: "a".repeat(64),
+    deviceID: "086b7a17-9347-4b3d-b338-22031e236081",
+    environment: "sandbox",
+  })).status, 204);
+  for (const voiceData of [undefined, "not base64", "YQ==="]) {
+    const { response } = await sendCall(origin, { kind: "voiceMessage", voiceData });
+    assert.equal(response.status, 400);
+  }
 });
 
 test("register, send, and fetch a family call", async (context) => {
@@ -485,7 +933,9 @@ test("mixed ios and android recipients receive one call", async (context) => {
 
   const { event, response } = await sendCall(origin);
   assert.equal(response.status, 202);
-  assert.deepEqual(await response.json(), { delivered: 2, attempted: 2 });
+  assert.deepEqual(await response.json(), {
+    delivered: 2, attempted: 2, queued: true, deliveryState: "queued", queuedRecipients: 2,
+  });
 
   assert.equal(apnsPushes.length, 1);
   assert.equal(apnsPushes[0].payload.button.eventID, event.id);
@@ -494,7 +944,7 @@ test("mixed ios and android recipients receive one call", async (context) => {
   assert.equal(fcmPushes[0].device.token, ANDROID_TOKEN);
   // data-only 라우팅 메타데이터만 전달하고 알림 본문(aps 등)은 싣지 않습니다.
   assert.deepEqual(fcmPushes[0].payload, {
-    version: "1", eventID: event.id, spaceID: SPACE_ID, kind: "dingDong",
+    version: "1", eventID: event.id, spaceID: SPACE_ID, kind: "dingDong", senderRole: "parent",
   });
 });
 
@@ -520,7 +970,9 @@ test("legacy device records without platform dispatch via apns", async (context)
 
   const { response } = await sendCall(origin);
   assert.equal(response.status, 202);
-  assert.deepEqual(await response.json(), { delivered: 1, attempted: 1 });
+  assert.deepEqual(await response.json(), {
+    delivered: 1, attempted: 1, queued: true, deliveryState: "queued", queuedRecipients: 1,
+  });
   assert.equal(apnsPushes.length, 1);
   assert.equal(fcmPushes.length, 0);
 });
@@ -567,9 +1019,84 @@ test("targeted call reaches only the selected android device", async (context) =
 
   const { response } = await sendCall(origin, { targetID: selectedID.toUpperCase() });
   assert.equal(response.status, 202);
-  assert.deepEqual(await response.json(), { delivered: 1, attempted: 1 });
+  assert.deepEqual(await response.json(), {
+    delivered: 1, attempted: 1, queued: true, deliveryState: "queued", queuedRecipients: 1,
+  });
   assert.equal(fcmPushes.length, 1);
   assert.equal(fcmPushes[0].device.deviceID, selectedID);
+});
+
+test("apple voice payload reaches android inbox without base64 corruption at the size limit", async (context) => {
+  const fcmPushes = [];
+  const { origin } = await startServer(context, {
+    apns: fakePush([]),
+    fcm: fakePush(fcmPushes),
+  });
+  const senderID = "D12FF8B9-1F83-4998-8566-FC9E73F6E531";
+  const androidID = "086b7a17-9347-4b3d-b338-22031e236081";
+  assert.equal((await registerDevice(origin, {
+    token: "", platform: "ios", deviceID: senderID, role: "parent", name: "김부장",
+  })).status, 204);
+  assert.equal((await registerDevice(origin, {
+    token: ANDROID_TOKEN, platform: "android", deviceID: androidID,
+  })).status, 204);
+
+  // Apple JSONEncoder가 Data를 인코딩하는 표준 padded Base64와 동일한 wire 형식입니다.
+  const voiceBytes = Buffer.alloc(2 * 1024 * 1024);
+  for (let index = 0; index < voiceBytes.length; index += 1) voiceBytes[index] = index % 251;
+  const voiceData = voiceBytes.toString("base64");
+  const event = {
+    version: 1,
+    id: "2F3262C5-B9C7-4CA2-9569-D02978A78345",
+    kind: "voiceMessage",
+    spaceID: SPACE_ID.toUpperCase(),
+    senderName: "김부장",
+    senderID,
+    senderRole: "parent",
+    sentAt: "2026-08-26T04:20:00Z",
+    targetID: androidID.toUpperCase(),
+    voiceData,
+  };
+  const response = await fetch(`${origin}/v1/spaces/${SPACE_ID}/calls`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-space-secret": SECRET },
+    body: JSON.stringify(event),
+  });
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), {
+    delivered: 1, attempted: 1, queued: true, deliveryState: "queued", queuedRecipients: 1,
+  });
+  assert.equal(fcmPushes.length, 1);
+  assert.equal(fcmPushes[0].device.deviceID, androidID);
+  assert.deepEqual(fcmPushes[0].payload, {
+    version: "1", eventID: event.id, spaceID: event.spaceID,
+    kind: "voiceMessage", senderRole: "parent",
+  });
+
+  const direct = await fetch(`${origin}/v1/spaces/${SPACE_ID}/calls/${event.id}`, {
+    headers: { "x-space-secret": SECRET },
+  });
+  assert.equal(direct.status, 200);
+  const directEvent = await direct.json();
+  assert.equal(directEvent.voiceData, voiceData);
+  assert.deepEqual(Buffer.from(directEvent.voiceData, "base64"), voiceBytes);
+
+  const inbox = await fetch(`${origin}/v1/spaces/${SPACE_ID}/events?deviceID=${androidID}`, {
+    headers: { "x-space-secret": SECRET },
+  });
+  assert.equal(inbox.status, 200);
+  const inboxEvent = (await inbox.json()).events[0];
+  assert.equal(inboxEvent.voiceData, voiceData);
+  assert.deepEqual(Buffer.from(inboxEvent.voiceData, "base64"), voiceBytes);
+
+  const oversized = { ...event, id: "A4F497B4-C83C-4BA9-8F2D-2FD625294DC0",
+    voiceData: Buffer.alloc(2 * 1024 * 1024 + 1, 7).toString("base64") };
+  const rejected = await fetch(`${origin}/v1/spaces/${SPACE_ID}/calls`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-space-secret": SECRET },
+    body: JSON.stringify(oversized),
+  });
+  assert.equal(rejected.status, 400);
 });
 
 test("unregistered fcm tokens are removed, generic 400 keeps them", async (context) => {
@@ -591,8 +1118,15 @@ test("unregistered fcm tokens are removed, generic 400 keeps them", async (conte
   })).status, 204);
 
   const { response } = await sendCall(origin);
-  assert.equal(response.status, 502);
-  assert.deepEqual(await response.json(), { delivered: 0, attempted: 2 });
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), {
+    delivered: 0,
+    attempted: 2,
+    queued: true,
+    deliveryState: "queued",
+    queuedRecipients: 2,
+    pushFailed: 2,
+  });
 
   const devices = JSON.parse(await readFile(path.join(dataDir, "devices.json"), "utf8"));
   // UNREGISTERED 토큰만 삭제되고, 일반 400을 받은 토큰은 유지됩니다.

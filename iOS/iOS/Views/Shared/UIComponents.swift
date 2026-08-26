@@ -235,17 +235,16 @@ struct BigActionButton: View {
     }
 }
 
-/// 같은 가족 공간에서 최근 연결된 기기를 보여 주는 간결한 목록.
+/// 같은 가족 공간에 등록된 모든 기기와 현재 연결 상태를 구분해 보여 주는 목록.
 struct FamilyPresenceList: View {
     let members: [NearbyFamilyMember]
+    let durableMemberCount: Int
     let selectedIDs: Set<UUID>
     let status: TransportStatus
+    let notificationMuteSyncState: AppModel.NotificationMuteSyncState
     let onSelect: (NearbyFamilyMember) -> Void
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 8),
-        GridItem(.flexible(), spacing: 8)
-    ]
+    private let columns = [GridItem(.adaptive(minimum: FamilyPresenceLayout.minimumCardWidth), spacing: 8)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -256,7 +255,7 @@ struct FamilyPresenceList: View {
                     .foregroundStyle(BKStyle.charcoal)
                 Spacer()
                 CompactTransportStatus(status: status)
-                Text("\(members.count)명")
+                Text("\(durableMemberCount)명 등록")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
@@ -270,29 +269,38 @@ struct FamilyPresenceList: View {
                             Image(systemName: member.role?.symbolName ?? "iphone")
                                     .foregroundStyle(member.isCurrentDevice ? BKStyle.accent : BKStyle.quiet)
                                 .frame(width: 20)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(member.name)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(FamilyPresenceLayout.visibleName(
+                                    member.name,
+                                    isCurrentDevice: member.isCurrentDevice
+                                ))
                                     .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                                Text(member.isCurrentDevice
-                                     ? "이 기기 · \(member.role?.title ?? "역할 미정")"
-                                     : "전송 가능 · \(member.role?.title ?? "가족")")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
+                                    .foregroundStyle(BKStyle.charcoal)
+                                    .lineLimit(FamilyPresenceLayout.nameLineLimit)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text("\(memberRole(member)) · \(memberState(member))")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(member.notificationsMuted == true ? Color.orange : Color.secondary)
+                                    .lineLimit(FamilyPresenceLayout.metadataLineLimit)
+                                    .minimumScaleFactor(FamilyPresenceLayout.metadataMinimumScaleFactor)
+                                    .allowsTightening(true)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .layoutPriority(1)
                             Spacer(minLength: 2)
                             if selectedIDs.contains(member.id) {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(BKStyle.signatureRed)
+                            } else if member.isCurrentDevice {
+                                Image(systemName: member.notificationsMuted == true ? "bell.slash.fill" : "bell.fill")
+                                    .foregroundStyle(member.notificationsMuted == true ? Color.orange : BKStyle.accent)
                             } else {
                                 Circle()
                                     .fill(member.isCurrentDevice ? BKStyle.accent : BKStyle.quiet)
                                     .frame(width: 7, height: 7)
                             }
                         }
-                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
                         .background(BKStyle.canvasTop.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -302,17 +310,56 @@ struct FamilyPresenceList: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .disabled(member.isCurrentDevice)
-                    .accessibilityHint(member.isCurrentDevice ? "현재 기기" : "함께 받을 사람으로 선택하거나 해제하세요")
+                    .accessibilityLabel(accessibilityLabel(member))
+                    .accessibilityHint(member.isCurrentDevice
+                        ? (member.notificationsMuted == true ? "두 번 탭하여 알림을 켜세요" : "두 번 탭하여 알림을 끄세요")
+                        : "함께 받을 사람으로 선택하거나 해제하세요")
                 }
             }
 
-            Text(selectedIDs.isEmpty ? "선택하지 않으면 모두에게 보내요." : "선택한 사람들에게만 보내요.")
+            Text(selectedIDs.isEmpty
+                 ? "선택하지 않으면 모두에게 보내요. 내 기기를 누르면 이 공간 알림을 끄거나 켤 수 있어요."
+                 : "선택한 사람들에게만 보내요.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
         .padding(14)
         .bkEnamelCard(cornerRadius: 18)
+    }
+
+    private func memberRole(_ member: NearbyFamilyMember) -> String {
+        member.role?.title ?? (member.isCurrentDevice ? "역할 미정" : "가족")
+    }
+
+    private func memberState(_ member: NearbyFamilyMember) -> String {
+        if member.isCurrentDevice {
+            let alert = member.notificationsMuted == true ? "알림 꺼짐" : "알림 켜짐"
+            switch notificationMuteSyncState {
+            case .synced: return "\(alert) · 이 기기"
+            case .syncing: return "\(alert) · 이 기기 · 동기화 중"
+            case .waitingForConnection: return "\(alert) · 이 기기 · 동기화 필요"
+            }
+        }
+        let connection = member.isLive ? "근처 연결됨" : "공간에 등록됨"
+        let alert = member.notificationsMuted == true ? "알림 꺼짐" : "알림 켜짐"
+        return "\(alert) · \(connection)"
+    }
+
+    private func accessibilityLabel(_ member: NearbyFamilyMember) -> String {
+        "\(FamilyPresenceLayout.visibleName(member.name, isCurrentDevice: member.isCurrentDevice)), \(memberRole(member)), \(memberState(member))"
+    }
+}
+
+enum FamilyPresenceLayout {
+    static let minimumCardWidth: CGFloat = 280
+    static let nameLineLimit = 2
+    static let metadataLineLimit = 1
+    static let metadataMinimumScaleFactor: CGFloat = 0.75
+
+    static func visibleName(_ name: String, isCurrentDevice: Bool) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return isCurrentDevice ? "이 기기" : "이름 없는 기기" }
+        return trimmed
     }
 }
 

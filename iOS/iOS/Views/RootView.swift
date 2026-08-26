@@ -1,9 +1,12 @@
 import SwiftUI
 import UIKit
 
+/// 루트 NavigationStack이 경로 값으로 미는 화면.
 enum SetupRoute: Hashable {
     case createSpace
     case joinSpace
+    case spaceSelection
+    case settings
 }
 
 struct RootView: View {
@@ -21,7 +24,7 @@ struct RootView: View {
                 case .roleSelection:
                     RoleSelectionView()
                 case .home:
-                    if model.role == .parent {
+                    if model.role?.usesParentExperience == true {
                         ParentHomeView()
                     } else {
                         ChildHomeView()
@@ -34,13 +37,20 @@ struct RootView: View {
                     CreateSpaceView()
                 case .joinSpace:
                     JoinSpaceView()
+                case .spaceSelection:
+                    SpaceSelectionView()
+                case .settings:
+                    SettingsView()
                 }
             }
         }
-        .onChange(of: model.phase) { _, phase in
-            if phase != .setup {
-                setupPath = NavigationPath()
-            }
+        .onChange(of: model.phase) { _, _ in
+            // 공간·역할 단계가 바뀌면 설정·참여·생성 화면을 모두 걷어내고 새 루트를 보여 준다.
+            setupPath = NavigationPath()
+        }
+        .onChange(of: model.space?.id) { _, _ in
+            // 저장된 공간을 전환하거나 이미 아는 공간에 다시 참여해도 홈으로 돌아간다.
+            setupPath = NavigationPath()
         }
         .sheet(item: incomingBinding) { event in
             IncomingCallView(event: event)

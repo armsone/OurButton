@@ -11,6 +11,8 @@ struct CallHistoryEntry: Codable, Equatable, Identifiable {
     let kind: CallEvent.Kind
     let direction: Direction
     let counterpartName: String
+    var counterpartID: UUID?
+    var counterpartRole: FamilyRole?
     let date: Date
     var acknowledgedBy: [String]
     var acknowledgementKeys: [String]?
@@ -67,11 +69,14 @@ final class CallHistoryStore {
 
     func recordSent(_ event: CallEvent, targetName: String?, intendedRecipientCount: Int = 0) {
         record(event, direction: .sent, counterpartName: targetName ?? "모두",
+               counterpartID: event.targetIDs == nil ? event.targetID : nil,
+               counterpartRole: nil,
                intendedRecipientCount: max(0, intendedRecipientCount))
     }
 
     func recordReceived(_ event: CallEvent) {
-        record(event, direction: .received, counterpartName: event.senderName)
+        record(event, direction: .received, counterpartName: event.senderName,
+               counterpartID: event.senderID, counterpartRole: event.senderRole)
     }
 
     @discardableResult
@@ -110,6 +115,8 @@ final class CallHistoryStore {
     private func record(_ event: CallEvent,
                         direction: CallHistoryEntry.Direction,
                         counterpartName: String,
+                        counterpartID: UUID? = nil,
+                        counterpartRole: FamilyRole? = nil,
                         intendedRecipientCount: Int? = nil) {
         guard [.quietAlert, .siren, .dingDong, .voiceMessage].contains(event.kind),
               !entries.contains(where: { $0.id == event.id }) else { return }
@@ -129,6 +136,8 @@ final class CallHistoryStore {
             kind: event.kind,
             direction: direction,
             counterpartName: counterpartName,
+            counterpartID: counterpartID,
+            counterpartRole: counterpartRole,
             date: event.sentAt,
             acknowledgedBy: [],
             acknowledgementKeys: [],
