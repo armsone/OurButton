@@ -13,8 +13,8 @@
     <string>automatic</string>
     <key>teamID</key>
     <string>T7B4EPLHPK</string>
-    <key>testFlightInternalTestingOnly</key>
-    <true/>
+	<key>testFlightInternalTestingOnly</key>
+	<false/>
     <key>uploadSymbols</key>
     <true/>
 </dict>
