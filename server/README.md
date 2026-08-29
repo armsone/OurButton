@@ -1,4 +1,4 @@
-# 버튼 NAS 서버
+# OurButton NAS 서버
 
 Synology Container Manager에서 실행하는 가족 전용 푸시 중계 서버입니다. iOS 기기에는
 APNs, Android 기기에는 FCM(HTTP v1)으로 전달하며, 외부 패키지 없이 Node.js 기본
