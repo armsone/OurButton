@@ -36,6 +36,13 @@ struct SetupWelcomeView: View {
         }
         .bkNavigationTitle("시작하기", symbolName: "sparkles")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink(value: SetupRoute.settings) {
+                    Label("설정", systemImage: "gearshape.fill")
+                }
+            }
+        }
     }
 
     private func setupRow(title: String, subtitle: String, symbol: String) -> some View {

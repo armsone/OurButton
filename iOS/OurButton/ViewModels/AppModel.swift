@@ -330,7 +330,7 @@ final class AppModel {
         synchronizePendingNotificationMute(spaceID: spaceID)
     }
 
-    func leaveSpace() {
+    func leaveSpace(preserveHistory: Bool = false) {
         incomingDismissTask?.cancel()
         presenceTask?.cancel()
         quietAlertHoldTask?.cancel()
@@ -346,7 +346,7 @@ final class AppModel {
             inboxPollTasks[leavingSpaceID] = nil
             removeInboxCursor(spaceID: leavingSpaceID)
             roomMemberships.removeAll { $0.id == leavingSpaceID }
-            historyStore.clear(spaceID: leavingSpaceID)
+            if !preserveHistory { historyStore.clear(spaceID: leavingSpaceID) }
             knownMemberStore.remove(spaceID: leavingSpaceID)
         }
         space = nil
@@ -1019,13 +1019,24 @@ final class AppModel {
         registerRemoteDevice(tokenHex: tokenHex)
     }
 
+    private static let remoteNotificationEnvironment: String = {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<plist".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let profile = try? PropertyListSerialization.propertyList(
+                from: data.subdata(in: start.lowerBound..<end.upperBound), options: [], format: nil
+              ) as? [String: Any],
+              let entitlements = profile["Entitlements"] as? [String: Any],
+              let environment = entitlements["aps-environment"] as? String else {
+            return "production"
+        }
+        return environment == "development" ? "sandbox" : "production"
+    }()
+
     private func registerRemoteDevice(tokenHex: String) {
         guard backendConfiguration.isConfigured else { return }
-        #if DEBUG
-        let environment = "sandbox"
-        #else
-        let environment = "production"
-        #endif
+        let environment = Self.remoteNotificationEnvironment
         pendingRegistrationTokenHex = tokenHex
         guard remoteRegistrationTask == nil else { return }
         remoteRegistrationTask = Task { [weak self] in
@@ -1042,11 +1053,16 @@ final class AppModel {
                                             deviceID: self.deviceID,
                                             name: membership.displayName.isEmpty ? "가족" : membership.displayName,
                                             role: role, environment: environment)
+                        let snapshot = try await HTTPBackendClient(configuration: self.backendConfiguration)
+                            .fetchMembershipSnapshot(space: membership.space)
+                        self.applyMembershipSnapshot(snapshot, for: membership.id)
                         self.notificationMuteTasks[membership.id]?.cancel()
                         self.notificationMuteTasks[membership.id] = nil
                         self.synchronizePendingNotificationMute(spaceID: membership.id)
                         if self.space?.id == membership.id { self.refreshRemoteMembers() }
                         self.pollInbox(for: membership)
+                    } catch BackendError.httpError(410) {
+                        self.removeDeletedRoom(membership.id)
                     } catch {
                         // 근거리 호출은 계속 동작해야 하므로 서버 재접속은 다음 활성화 시 다시 시도한다.
                     }
@@ -1074,10 +1090,11 @@ final class AppModel {
             }
             guard let self else { return }
             do {
-                let members = try await HTTPBackendClient(configuration: backendConfiguration)
-                    .fetchMembers(space: space)
-                guard self.space?.id == space.id else { return }
-                applyRemoteMembers(members, for: space.id)
+                let snapshot = try await HTTPBackendClient(configuration: backendConfiguration)
+                    .fetchMembershipSnapshot(space: space)
+                applyMembershipSnapshot(snapshot, for: space.id)
+            } catch BackendError.httpError(410) {
+                self.removeDeletedRoom(space.id)
             } catch {
                 // 근거리 목록은 계속 유지하고 다음 활성화 또는 주기 갱신 때 다시 시도한다.
             }
@@ -1137,6 +1154,9 @@ final class AppModel {
                           let nextCursor = page.cursor,
                           nextCursor != cursor else { return }
                     cursor = nextCursor
+                } catch BackendError.httpError(410) {
+                    self?.removeDeletedRoom(membership.id)
+                    return
                 } catch {
                     // 서버·네트워크 오류는 호출 화면을 막지 않고 같은 cursor로 다음 기회에 다시 시도합니다.
                     return
@@ -1168,6 +1188,50 @@ final class AppModel {
         } else {
             defaults.set(cursors, forKey: Keys.inboxCursors)
         }
+    }
+
+    private func applyMembershipSnapshot(_ snapshot: RemoteMembershipSnapshot, for spaceID: UUID) {
+        guard let index = roomMemberships.firstIndex(where: { $0.id == spaceID }) else { return }
+        let saved = roomMemberships[index]
+        let updatedSpace = FamilySpace(id: saved.space.id,
+            name: snapshot.spaceName ?? saved.space.name,
+            secret: saved.space.secret, createdAt: saved.space.createdAt)
+        let updatedRole = snapshot.members.first(where: { $0.deviceID == deviceID })?.role ?? saved.role
+        roomMemberships[index] = FamilyRoomMembership(space: updatedSpace,
+            displayName: saved.displayName, role: updatedRole,
+            notificationsMuted: saved.notificationsMuted)
+        persistMemberships()
+        if space?.id == spaceID {
+            let roleChanged = role != updatedRole
+            space = updatedSpace
+            role = updatedRole
+            persistActiveSpace(updatedSpace, role: updatedRole)
+            if roleChanged {
+                callCooldownTask?.cancel()
+                callCooldown.reset()
+                callCooldownRemainingSeconds = 0
+                startPresenceBroadcasting()
+            }
+            applyRemoteMembers(snapshot.members, for: spaceID)
+        }
+    }
+
+    private func removeDeletedRoom(_ spaceID: UUID) {
+        guard roomMemberships.contains(where: { $0.id == spaceID }) else { return }
+        if space?.id == spaceID {
+            leaveSpace(preserveHistory: true)
+        } else {
+            roomMemberships.removeAll { $0.id == spaceID }
+            inboxPollTasks[spaceID]?.cancel()
+            inboxPollTasks[spaceID] = nil
+            notificationMuteTasks[spaceID]?.cancel()
+            notificationMuteTasks[spaceID] = nil
+            removeInboxCursor(spaceID: spaceID)
+            removePendingNotificationMute(spaceID: spaceID)
+            removePendingVoiceReferences(spaceID: spaceID)
+            persistMemberships()
+        }
+        errorMessage = "관리자가 삭제한 방을 참여 목록에서 제거했어요."
     }
 
     /// 서버의 공간 구성원은 연결 여부와 무관하게 유지합니다. 공간이 바뀐 뒤 도착한 응답은 버립니다.

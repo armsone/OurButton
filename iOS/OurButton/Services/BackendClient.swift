@@ -51,6 +51,11 @@ struct RemoteFamilyMember: Decodable, Sendable {
     let notificationsMuted: Bool?
 }
 
+struct RemoteMembershipSnapshot: Decodable, Sendable {
+    let spaceName: String?
+    let members: [RemoteFamilyMember]
+}
+
 struct RemoteEventPage: Sendable, Equatable {
     let events: [CallEvent]
     let cursor: String?
@@ -66,6 +71,7 @@ struct HTTPBackendClient: BackendClient {
         struct Body: Encodable {
             let token: String
             let spaceID: UUID
+            let spaceName: String
             let secret: String
             let deviceID: UUID
             let name: String
@@ -76,6 +82,7 @@ struct HTTPBackendClient: BackendClient {
         try await post(path: "v1/devices", body: Body(
             token: tokenHex,
             spaceID: space.id,
+            spaceName: space.name,
             secret: space.secret,
             deviceID: deviceID,
             name: name,
@@ -107,14 +114,17 @@ struct HTTPBackendClient: BackendClient {
     }
 
     func fetchMembers(space: FamilySpace) async throws -> [RemoteFamilyMember] {
-        struct Response: Decodable { let members: [RemoteFamilyMember] }
+        try await fetchMembershipSnapshot(space: space).members
+    }
+
+    func fetchMembershipSnapshot(space: FamilySpace) async throws -> RemoteMembershipSnapshot {
         guard let baseURL = configuration.baseURL else { throw BackendError.notConfigured }
         var request = URLRequest(url: baseURL.appending(
             path: "v1/spaces/\(space.id.uuidString)/members"
         ))
         request.timeoutInterval = 12
         request.setValue(space.secret, forHTTPHeaderField: "X-Space-Secret")
-        return try JSONDecoder().decode(Response.self, from: await perform(request)).members
+        return try JSONDecoder().decode(RemoteMembershipSnapshot.self, from: await perform(request))
     }
 
     func fetchEvents(space: FamilySpace, deviceID: UUID, cursor: String?) async throws -> RemoteEventPage {

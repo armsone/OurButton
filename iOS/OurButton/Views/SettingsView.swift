@@ -79,6 +79,15 @@ struct SettingsView: View {
             } footer: {
                 Text("NAS OurButton 서버와 APNs가 연결되면 앱이 화면에 없거나 멀리 있어도 호출 알림을 받아요. 음성은 iOS가 앱을 실행할 수 있는 상태에서 바로 재생돼요.")
             }
+            Section {
+                NavigationLink {
+                    AdministratorView()
+                } label: {
+                    Label("관리자 로그인", systemImage: "person.badge.key.fill")
+                }
+            } footer: {
+                Text("관리자 계정으로 모든 방과 참여자를 관리해요.")
+            }
         }
         .scrollContentBackground(.hidden)
         .background(CalmBackground())

@@ -4,6 +4,7 @@ import { createHash, createPrivateKey, sign, timingSafeEqual } from "node:crypto
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { FCMClient, isPermanentFCMTokenFailure } from "./fcm.mjs";
+import { createAdminService } from "./admin.mjs";
 
 // Swift Data의 JSON base64 오버헤드까지 포함해 2 MiB 음성 원본을 수용한다.
 const MAX_BODY_BYTES = 3_000_000;
@@ -583,6 +584,7 @@ export async function createButtonServer(options = {}) {
   const dataDir = options.dataDir ?? process.env.DATA_DIR ?? "/data";
   const store = options.store ?? new Store(dataDir);
   await store.initialize();
+  const admin = await createAdminService({ dataDir, store });
   const apns = options.apns ?? new APNsClient({
     keyPath: process.env.APNS_KEY_PATH,
     keyID: process.env.APNS_KEY_ID,
@@ -596,6 +598,11 @@ export async function createButtonServer(options = {}) {
   return createServer(async (request, response) => {
     try {
       const url = new URL(request.url, "http://localhost");
+      if (await admin.handle(request, response, url, readJSON, json, noContent)) return;
+      const managedSpace = url.pathname.match(/^\/v1\/spaces\/([0-9a-f-]+)\//i);
+      if (managedSpace) {
+        admin.assertSpaceAccess(managedSpace[1].toLowerCase(), String(request.headers["x-space-secret"] ?? ""));
+      }
       if (request.method === "GET" && url.pathname === "/health") {
         const fcmConfigured = typeof fcm.configurationStatus === "function"
           ? await fcm.configurationStatus()
@@ -631,7 +638,7 @@ export async function createButtonServer(options = {}) {
         if (hasMuteUpdate && !store.hasMembership(spaceID, secretHash, deviceID)) {
           return json(response, 401, { error: "invalid space credentials" });
         }
-        await store.register({
+        await admin.register(body, () => store.register({
           token: suppliedToken === null ? null : (isIOS ? suppliedToken.toLowerCase() : suppliedToken),
           platform,
           spaceID,
@@ -645,7 +652,7 @@ export async function createButtonServer(options = {}) {
             : (body.role ?? "child"),
           ...(hasMuteUpdate ? { notificationsMuted: body.notificationsMuted } : {}),
           environment,
-        });
+        }));
         return noContent(response);
       }
 
@@ -658,7 +665,7 @@ export async function createButtonServer(options = {}) {
         }
         const members = store.membersForSpace(spaceID, secretDigest(secret));
         if (members.length === 0) return json(response, 401, { error: "invalid space credentials" });
-        return json(response, 200, { members });
+        return json(response, 200, admin.memberResponse(spaceID, members));
       }
 
       const callMatch = url.pathname.match(/^\/v1\/spaces\/([0-9a-f-]+)\/calls$/i);
