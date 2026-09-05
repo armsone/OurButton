@@ -591,6 +591,27 @@ export async function createButtonServer(options = {}) {
     teamID: process.env.APNS_TEAM_ID,
     topic: process.env.APNS_TOPIC,
   });
+  // 개발 키를 보존하면서 TestFlight/App Store용 제공자 키를 별도로 사용합니다.
+  let productionAPNs = apns;
+  if (!options.apns) {
+    let productionConfiguration;
+    try {
+      productionConfiguration = JSON.parse(await readFile(path.join(dataDir, "apns-production.json"), "utf8"));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (productionConfiguration) {
+      if (!/^[A-Z0-9]{10}$/.test(productionConfiguration.keyID ?? "")) {
+        throw new Error("Invalid production APNs key identifier");
+      }
+      productionAPNs = new APNsClient({
+        keyPath: path.join(dataDir, "apns-production.p8"),
+        keyID: productionConfiguration.keyID,
+        teamID: process.env.APNS_TEAM_ID,
+        topic: process.env.APNS_TOPIC,
+      });
+    }
+  }
   const fcm = options.fcm ?? new FCMClient({
     serviceAccountPath: process.env.FCM_SERVICE_ACCOUNT_PATH ?? process.env.GOOGLE_APPLICATION_CREDENTIALS,
   });
@@ -735,7 +756,8 @@ export async function createButtonServer(options = {}) {
             if (result.status !== 200) throw new Error(`FCM request failed with status ${result.status}`);
             return;
           }
-          const result = await apns.send(device, payload);
+          const provider = device.environment === "production" ? productionAPNs : apns;
+          const result = await provider.send(device, payload);
           if (result.status === 410 || (result.status === 400 && /BadDeviceToken|Unregistered/.test(result.body))) {
             await store.removeToken(device.token);
           }
