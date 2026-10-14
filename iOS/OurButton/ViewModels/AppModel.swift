@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import UIKit
+import WidgetKit
 
 /// 앱 전역 상태. 화면 단계, 가족 공간·역할 영속화, 전송 계층 연결을 담당한다.
 @MainActor
@@ -81,6 +82,10 @@ final class AppModel {
     private var quietAlertHoldSirenTriggered = false
     private var callCooldown = CallCooldownGate(duration: 10)
     private var callCooldownTask: Task<Void, Never>?
+    /// 위젯 쿨다운 저장소에 지금 이 기기가 쥐고 있는 예약(방 ID와 소유 토큰). 실패 롤백은
+    /// 다시 self.space를 읽지 않고 이 값만 사용해, 그사이 활성 방이 바뀌거나 다른 요청이
+    /// 새로 예약한 경우를 건드리지 않는다.
+    private var activeWidgetCooldownReservation: (roomID: UUID, claim: UUID)?
     private var remoteDeliveryTasks: [UUID: Task<Void, Never>] = [:]
     private var notificationMuteTasks: [UUID: Task<Void, Never>] = [:]
     private var inboxPollTasks: [UUID: Task<Void, Never>] = [:]
@@ -257,6 +262,7 @@ final class AppModel {
         retryPendingRemoteCalls()
         synchronizeAllPendingNotificationMutes()
         refreshNotificationMuteSyncState()
+        mirrorStateForWidget()
         if role == .child {
             localNotifications.requestAuthorization()
         }
@@ -424,6 +430,7 @@ final class AppModel {
         } else {
             defaults.removeObject(forKey: Keys.role)
         }
+        mirrorStateForWidget()
     }
 
     private func updateActiveMembership() {
@@ -446,6 +453,27 @@ final class AppModel {
     private func persistMemberships() {
         guard let data = try? JSONEncoder().encode(roomMemberships) else { return }
         defaults.set(data, forKey: Keys.roomMemberships)
+        mirrorStateForWidget()
+    }
+
+    /// 위젯이 방 선택과 띵동 전송에 쓰는 정보를 App Group 컨테이너에 복제한다.
+    /// 방 목록·활성 방·백엔드 주소가 실제로 바뀐 경우에만 위젯 타임라인을 갱신한다.
+    private func mirrorStateForWidget() {
+        let state = WidgetSharedState(
+            rooms: roomMemberships.map { membership in
+                WidgetRoomInfo(id: membership.space.id,
+                               name: membership.space.name,
+                               secret: membership.space.secret,
+                               displayName: membership.displayName,
+                               role: membership.role?.rawValue)
+            },
+            activeRoomID: space?.id,
+            deviceID: deviceID,
+            backendURLString: backendConfiguration.baseURL?.absoluteString
+        )
+        if WidgetSharedStore.save(state) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 
     private func normalizedDisplayName(_ name: String) -> String {
@@ -820,6 +848,10 @@ final class AppModel {
         callCooldownTask?.cancel()
         callCooldown.reset()
         callCooldownRemainingSeconds = 0
+        if let reservation = activeWidgetCooldownReservation {
+            WidgetCooldownStore.cancelReservation(roomID: reservation.roomID, claim: reservation.claim)
+            activeWidgetCooldownReservation = nil
+        }
     }
 
     private func recordAcceptedOutgoing(_ event: CallEvent, targetName: String?,
@@ -883,6 +915,17 @@ final class AppModel {
         guard callCooldown.beginIfAvailable(at: date) else {
             refreshCallCooldown(at: date)
             return false
+        }
+        activeWidgetCooldownReservation = nil
+        if let space, WidgetCooldownStore.isStorageAvailable {
+            guard let claim = WidgetCooldownStore.reserveIfAvailable(roomID: space.id, at: date) else {
+                // 위젯이 같은 가족 호출 쿨다운을 먼저 예약했거나 공유 저장소에 쓰지 못한 경우:
+                // 로컬 게이트도 되돌린다.
+                callCooldown.reset()
+                refreshCallCooldown(at: date)
+                return false
+            }
+            activeWidgetCooldownReservation = (roomID: space.id, claim: claim)
         }
         refreshCallCooldown(at: date)
         callCooldownTask?.cancel()

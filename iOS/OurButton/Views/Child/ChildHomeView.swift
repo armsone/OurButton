@@ -1,10 +1,17 @@
 import SwiftUI
+import UIKit
 
 struct ChildHomeView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @State private var dingDongSent = false
     @State private var quietAlertSent = false
     @State private var isHoldingQuietAlert = false
+    @State private var recorder = VoiceRecorder()
+    @State private var isHoldingVoice = false
+    @State private var suppressVoiceTap = false
+    @State private var voiceSent = false
+    @State private var pendingVoiceData: Data?
 
     var body: some View {
         ZStack {
@@ -54,9 +61,7 @@ struct ChildHomeView: View {
             ToolbarItem(placement: .principal) {
                 HomeNavigationTitle(
                     title: model.space?.name ?? "OurButton",
-                    status: model.quietAlertHoldRemainingSeconds > 0
-                        ? "사이렌까지 \(model.quietAlertHoldRemainingSeconds)초"
-                        : nil
+                    status: homeStatusText
                 )
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -68,6 +73,26 @@ struct ChildHomeView: View {
         }
         .sensoryFeedback(.success, trigger: dingDongSent)
         .sensoryFeedback(.success, trigger: quietAlertSent)
+        .sensoryFeedback(.success, trigger: voiceSent)
+        .confirmationDialog(
+            "음성을 보낼까요?",
+            isPresented: Binding(
+                get: { pendingVoiceData != nil },
+                set: { if !$0 { pendingVoiceData = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("보내기") { sendPendingVoice() }
+            Button("취소", role: .cancel) { pendingVoiceData = nil }
+        } message: {
+            Text(model.selectedRecipientNames.map { "\($0)에게 녹음한 음성을 보내요." }
+                 ?? "모두에게 녹음한 음성을 보내요.")
+        }
+        .onChange(of: recorder.state) { _, state in
+            guard case .recorded = state, let data = recorder.recordedData else { return }
+            pendingVoiceData = data
+            recorder.reset()
+        }
         .refreshable { await model.refreshHomeState() }
         .onAppear { model.homeDidAppear() }
         .onDisappear { model.homeDidDisappear() }
@@ -113,15 +138,96 @@ struct ChildHomeView: View {
             .accessibilityHint("띵동 소리와 함께 부모와 가족에게 호출을 보내요")
 
             HomeActionButton(
-                title: "음성",
-                symbolName: "mic.circle.fill",
-                color: BKStyle.voice,
+                title: voiceButtonTitle,
+                symbolName: voiceButtonSymbol,
+                color: voiceButtonColor,
                 cooldownSeconds: model.callCooldownRemainingSeconds
             ) {
-                guard !model.isCallCooldownActive else { return }
-                model.isWidgetVoiceComposerPresented = true
+                if suppressVoiceTap {
+                    suppressVoiceTap = false
+                } else {
+                    recordAccessibleVoice()
+                }
             }
-            .accessibilityHint("녹음한 음성을 보낼지 확인한 뒤 가족에게 보내요")
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        guard !isHoldingVoice, !model.isCallCooldownActive else { return }
+                        isHoldingVoice = true
+                        suppressVoiceTap = true
+                        voiceSent = false
+                        if case .denied = recorder.state {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                            return
+                        }
+                        recorder.beginPressHold()
+                    }
+                    .onEnded { _ in
+                        isHoldingVoice = false
+                        recorder.endPressHold()
+                    }
+            )
+            .accessibilityHint("누르고 있는 동안 최대 15초 녹음하고, 손을 떼면 보낼지 확인해요")
+        }
+    }
+
+    private var homeStatusText: String? {
+        if case .recording = recorder.state { return "녹음 중…" }
+        if model.quietAlertHoldRemainingSeconds > 0 {
+            return "사이렌까지 \(model.quietAlertHoldRemainingSeconds)초"
+        }
+        return nil
+    }
+
+    private var voiceButtonTitle: String {
+        if voiceSent { return "전송 시작" }
+        switch recorder.state {
+        case .requestingPermission: return "권한 확인 중…"
+        case .recording: return "녹음 중…"
+        case .denied: return "마이크 설정 필요"
+        case .idle, .recorded: return "음성"
+        }
+    }
+
+    private var voiceButtonSymbol: String {
+        switch recorder.state {
+        case .recording: return "waveform.circle.fill"
+        case .denied: return "mic.slash.circle.fill"
+        default: return voiceSent ? "checkmark.circle.fill" : "mic.circle.fill"
+        }
+    }
+
+    private var voiceButtonColor: Color {
+        if voiceSent { return BKStyle.quiet }
+        switch recorder.state {
+        case .recording: return BKStyle.signatureRed
+        case .denied: return .gray
+        default: return BKStyle.voice
+        }
+    }
+
+    private func recordAccessibleVoice() {
+        guard !model.isCallCooldownActive else { return }
+        if case .denied = recorder.state {
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            return
+        }
+        voiceSent = false
+        recorder.beginPressHold()
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            recorder.endPressHold()
+        }
+    }
+
+    private func sendPendingVoice() {
+        guard let data = pendingVoiceData else { return }
+        pendingVoiceData = nil
+        guard model.sendVoiceMessage(data, to: model.selectedRecipients) else { return }
+        voiceSent = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            voiceSent = false
         }
     }
 }
